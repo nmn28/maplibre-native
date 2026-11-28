@@ -11,16 +11,6 @@
 #include <mln/util/traits.hpp>
 #include <mln/util/logging.hpp>
 
-#define MBGL_CONSTRUCTOR(f) \
-    static void f();        \
-    struct f##_t_ {         \
-        f##_t_() {          \
-            f();            \
-        }                   \
-    };                      \
-    static f##_t_ f##_;     \
-    static void f()
-
 namespace mapbox {
 namespace sqlite {
 
@@ -114,7 +104,7 @@ void logSqlMessage(void*, const int err, const char* msg) {
 #endif
 
 // NOLINTBEGIN(misc-use-anonymous-namespace)
-MBGL_CONSTRUCTOR(initialize) {
+[[maybe_unused]] const bool initialized = [] {
     if (sqlite3_libversion_number() / 1000000 != SQLITE_VERSION_NUMBER / 1000000) {
         char message[96];
         (void)snprintf(message,
@@ -130,7 +120,9 @@ MBGL_CONSTRUCTOR(initialize) {
     // Enable SQLite logging before initializing the database.
     sqlite3_config(SQLITE_CONFIG_LOG, &logSqlMessage, nullptr);
 #endif
-}
+
+    return true;
+}();
 // NOLINTEND(misc-use-anonymous-namespace)
 
 std::variant<Database, Exception> Database::tryOpen(const std::string& filename, int flags) {
@@ -333,7 +325,7 @@ void Query::bindBlob(int offset, const std::vector<uint8_t>& value, bool retain)
 template <>
 void Query::bind(int offset, std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> value) {
     assert(stmt.impl);
-    stmt.impl->check(sqlite3_bind_int64(stmt.impl->stmt, offset, std::chrono::system_clock::to_time_t(value)));
+    stmt.impl->check(sqlite3_bind_int64(stmt.impl->stmt, offset, value.time_since_epoch().count()));
 }
 
 template <>
@@ -413,8 +405,8 @@ std::vector<uint8_t> Query::get(int offset) {
 template <>
 std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> Query::get(int offset) {
     assert(stmt.impl);
-    return std::chrono::time_point_cast<std::chrono::seconds>(
-        std::chrono::system_clock::from_time_t(sqlite3_column_int64(stmt.impl->stmt, offset)));
+    return std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds>(
+        std::chrono::seconds(sqlite3_column_int64(stmt.impl->stmt, offset)));
 }
 
 template <>

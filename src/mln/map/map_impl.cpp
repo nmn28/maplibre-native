@@ -131,6 +131,7 @@ void Map::Impl::onUpdate() {
         .spriteLoaded = style->impl->areSpritesLoaded(),
         .transitionOptions = style->impl->getTransitionOptions(),
         .light = style->impl->getLight()->impl,
+        .sky = style->impl->getSky() ? std::optional{style->impl->getSky()->impl} : std::nullopt,
         .images = style->impl->getImageImpls(),
         .sources = style->impl->getSourceImpls(),
         .layers = style->impl->getLayerImpls(),
@@ -453,6 +454,8 @@ void Map::Impl::onTileAction(TileOperation op, const OverscaledTileID& id, const
 }
 
 void Map::Impl::onRenderError(std::exception_ptr error) {
+    mln::Log::Error(mln::Event::Render, "Render error: " + util::toString(error));
+
     observer.onRenderError(error);
 
     if (actionJournal) {
