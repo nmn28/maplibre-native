@@ -23,9 +23,22 @@ struct alignas(16) HeatmapDrawableUBO {
     /* 68 */ float weight_t;
     /* 72 */ float radius_t;
     /* 76 */ float globe_extrude_scale;
-    /* 80 */
+
+    /* 80 */ float depth_enabled; // 1 when the terrain depth texture is bound (occlusion behind terrain)
+    /* 84 */ float dem_dim;
+    /* 88 */ float dem_exaggeration;
+    /* 92 */ float dem_enabled;
+
+    // 3D terrain elevation; see RenderTerrain::getTerrainData
+    /*  96 */ float4 dem_coords; // scale, x offset, y offset into the DEM tile, unused
+    /* 112 */ float4 dem_unpack; // DEM unpack vector for the source's encoding
+    /* 128 */ float units_to_pixels_y; // GlobalPaintParamsUBO.units_to_pixels.y, scales the depth ramp
+    /* 132 */ float pad1;
+    /* 136 */ float pad2;
+    /* 140 */ float pad3;
+    /* 144 */
 };
-static_assert(sizeof(HeatmapDrawableUBO) == 8 * 16, "wrong size");
+static_assert(sizeof(HeatmapDrawableUBO) == 9 * 16, "wrong size");
 
 /// Evaluated properties that do not depend on the tile
 struct alignas(16) HeatmapEvaluatedPropsUBO {
@@ -82,7 +95,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const HeatmapDrawableUBO* drawableVector [[buffer(idHeatmapDrawableUBO)]],
                                 device const ProjectionUBO* projectionVector [[buffer(idProjectionUBO)]],
-                                device const HeatmapEvaluatedPropsUBO& props [[buffer(idHeatmapEvaluatedPropsUBO)]]) {
+                                device const HeatmapEvaluatedPropsUBO& props [[buffer(idHeatmapEvaluatedPropsUBO)]],
+                                texture2d<float, access::sample> demTexture [[texture(0)]],
+                                sampler demSampler [[sampler(0)]],
+                                texture2d<float, access::sample> depthTexture [[texture(1)]],
+                                sampler depthSampler [[sampler(1)]]) {
 
     device const HeatmapDrawableUBO& drawable = drawableVector[uboIndex];
 
@@ -127,8 +144,29 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float3 center_vector = projectToSphere(circle_center, float2(0.0, 0.0), projectionVector[uboIndex]);
     const float3 corner_vector = globeRotateVector(center_vector, extrude * radius * drawable.globe_extrude_scale);
     const float4 position = interpolateProjection(circle_center + scaled_extrude, corner_vector, 0.0, projectionVector[uboIndex]);
+    const float visibility = 1.0;
 #else
-    const float4 pos = float4(floor(float2(vertx.pos) * 0.5) + scaled_extrude, 0, 1);
+    const float2 center = floor(float2(vertx.pos) * 0.5);
+
+    // With 3D terrain on, lift the kernel to the terrain height at its centre
+    const float ele = get_elevation(center,
+                                    demTexture,
+                                    demSampler,
+                                    drawable.dem_coords,
+                                    drawable.dem_unpack,
+                                    drawable.dem_dim,
+                                    drawable.dem_exaggeration,
+                                    drawable.dem_enabled);
+
+    const float4 pos = float4(center + scaled_extrude, ele, 1);
+
+    // A kernel whose centre is behind terrain adds nothing to the density texture
+    const float visibility = calculate_visibility(drawable.matrix * float4(center, ele, 1),
+                                                  depthTexture,
+                                                  depthSampler,
+                                                  drawable.depth_enabled,
+                                                  drawable.units_to_pixels_y);
+
     const float4 position = drawable.matrix * pos;
 #endif
 

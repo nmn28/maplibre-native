@@ -409,7 +409,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 #endif
 
     return {
-        .position = projectTile(position, position, projectionVector[uboIndex]),
+        .position = (paintParams.drape_tile.w != 0.0)
+            ? apply_drape_transform(drawable.matrix * float4(position, 0.0f, 1.0f), drawable.matrix, paintParams.drape_tile)
+            : projectTile(position, position, projectionVector[uboIndex]),
 
 #if defined(ROUNDED_CORNER_ENABLED)
         .triangle_pos = position,
@@ -526,7 +528,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 
     device const FillOutlineDrawableUBO& drawable = drawableVector[uboIndex].fillOutlineDrawableUBO;
 
-    const float4 position = projectTile(float2(vertx.position), float2(vertx.position), projectionVector[uboIndex]);
+    const float4 position = (paintParams.drape_tile.w != 0.0)
+        ? apply_drape_transform(drawable.matrix * float4(float2(vertx.position), 0.0f, 1.0f), drawable.matrix, paintParams.drape_tile)
+        : projectTile(float2(vertx.position), float2(vertx.position), projectionVector[uboIndex]);
     return {
         .position       = position,
         .pos            = (position.xy / position.w + 1.0) / 2.0 * paintParams.world_size,
@@ -745,7 +749,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float2 postion = float2(position);
 
     return {
-        .position       = projectTile(postion, postion, projectionVector[uboIndex]),
+        .position       = (paintParams.drape_tile.w != 0.0)
+            ? apply_drape_transform(drawable.matrix * float4(postion, 0, 1), drawable.matrix, paintParams.drape_tile)
+            : projectTile(postion, postion, projectionVector[uboIndex]),
         .v_pos_a        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, fromScale * display_size_a, tileZoomRatio, postion),
         .v_pos_b        = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower, toScale * display_size_b, tileZoomRatio, postion),
 
@@ -961,7 +967,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float2 display_size_a = float2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
     const float2 display_size_b = float2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
     const float2 pos2 = float2(vertx.position);
-    const float4 position = projectTile(pos2, pos2, projectionVector[uboIndex]);
+    const float4 position = (paintParams.drape_tile.w != 0.0)
+        ? apply_drape_transform(drawable.matrix * float4(pos2, 0, 1), drawable.matrix, paintParams.drape_tile)
+        : projectTile(pos2, pos2, projectionVector[uboIndex]);
 
     return {
         .position       = position,
@@ -1104,8 +1112,15 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     // Scale the extrusion vector down to a normal and then up by the line width of this vertex.
     const float2 dist = outset * a_extrude * LINE_NORMAL_SCALE;
 
-    const float4 projected_extrude = projectionVector[uboIndex].fallback_matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = projectTile(pos, pos, projectionVector[uboIndex]) + projected_extrude;
+    float4 projected_extrude;
+    float4 position;
+    if (paintParams.drape_tile.w != 0.0) {
+        projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
+        position = apply_drape_transform(drawable.matrix * float4(pos, 0.0, 1.0), drawable.matrix, paintParams.drape_tile) + projected_extrude;
+    } else {
+        projected_extrude = projectionVector[uboIndex].fallback_matrix * float4(dist / drawable.ratio, 0.0, 0.0);
+        position = projectTile(pos, pos, projectionVector[uboIndex]) + projected_extrude;
+    }
 
     // calculate how much the perspective view squishes or stretches the extrude
     const float extrude_length_without_perspective = length(dist);

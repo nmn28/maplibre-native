@@ -442,12 +442,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
 #endif
 
+    // Raise the extrusion by the terrain elevation sampled once at the polygon centroid, and
+    // drop ground-level floors slightly so buildings don't hang off a slope (as the plain
+    // extrusion shader does). The pattern position and the side gradient keep the height
+    // above the ground, so the pattern does not shift with the terrain.
+    const float ele = get_elevation(float2(vertx.centroid), demTexture, demSampler, drawable.dem_coords,
+                                    drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration,
+                                    drawable.dem_enabled);
     const float3 normal = float3(0.0, 0.0, 1.0);
     const float t = 1.0;
-    const float z = (t != 0.0) ? height : base;     // TODO: This would come out wrong on GL for negative values, check it...
+    const float lifted_z = ((t != 0.0) ? height : base) + ele - (t != 0.0 || base > 0.0 ? 0.0 : 10.0) * drawable.dem_enabled;
     const float2 decimals = unpack_float(float(vertx.decimals_ed.x / 2)) / 128.0;
 
-    const float4 position = projectTileFor3D(float2(vertx.pos) + decimals, z, projectionVector[uboIndex]);
+    const float4 position = projectTileFor3D(float2(vertx.pos) + decimals, lifted_z, projectionVector[uboIndex]);
 
 #if defined(OVERDRAW_INSPECTOR)
     return {
@@ -664,12 +671,19 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float2 p2 = float2(outline[instanceID + 1].pos) + unpack_float(float(outline[instanceID + 1].decimals_ed.x / 2)) / 128.0;
     const float2 edgevector = normalize(p2 - p1);
 
+    // Same rigid whole-building lift as the plain instanced shader: elevation at the polygon
+    // centroid (from the aliased instance record). The pattern position and the side gradient
+    // keep the height above the ground, so the pattern does not shift with the terrain.
+    const float ele = get_elevation(float2(outline[instanceID].centroid_pos), demTexture, demSampler,
+                                    drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim,
+                                    drawable.dem_exaggeration, drawable.dem_enabled);
+
     const float3 normal = float3(-edgevector.y, edgevector.x, 0.0);
     const float edgedistance = outline[instanceID + 1 - vertx.pos.x].decimals_ed.y;
     const float t = float(vertx.pos.y);
-    const float z = (t != 0.0) ? height : base;     // TODO: This would come out wrong on GL for negative values, check it...
+    const float lifted_z = ((t != 0.0) ? height : base) + ele - (t != 0.0 || base > 0.0 ? 0.0 : 10.0) * drawable.dem_enabled;
 
-    const float4 position = projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projectionVector[uboIndex]);
+    const float4 position = projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, lifted_z, projectionVector[uboIndex]);
 
 #if defined(OVERDRAW_INSPECTOR)
     return {

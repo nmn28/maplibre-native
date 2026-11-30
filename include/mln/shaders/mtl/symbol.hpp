@@ -44,11 +44,27 @@ struct alignas(16) SymbolDrawableUBO {
     /* 264 */ /*bool*/ int is_variable_anchor;
     /* 268 */ float pitched_scale;
     /* 272 */ float2 translation;
-    /* 280 */ float pad1;
-    /* 284 */ float pad2;
-    /* 288 */
+
+    // The distance haze over the terrain (Map::setTerrainHaze), as the terrain layer takes it
+    // (TerrainEvaluatedPropsUBO): a symbol over ground the haze has taken fades with that ground.
+    /* 280 */ float haze_alpha;               // the haze color's alpha; 0 when there is no haze
+    /* 284 */ float pad1;
+    /* 288 */ float2 haze_ramp; // haze = clamp(x - y / view depth, 0, 1)^2
+
+    // 3D terrain elevation; see RenderTerrain::getTerrainData
+    /* 296 */ float dem_dim;
+    /* 300 */ float dem_exaggeration;
+    /* 304 */ float dem_enabled;
+    // Terrain enabled globally: gates occlusion (calculate_visibility) even for
+    // tiles with no DEM data of their own (dem_enabled gates only the elevation).
+    /* 308 */ float depth_enabled;
+    /* 312 */ float pad2;
+    /* 316 */ float pad3;
+    /* 320 */ float4 dem_coords; // scale, x offset, y offset into the DEM tile, unused
+    /* 336 */ float4 dem_unpack; // DEM unpack vector for the source's encoding
+    /* 352 */
 };
-static_assert(sizeof(SymbolDrawableUBO) == 18 * 16, "wrong size");
+static_assert(sizeof(SymbolDrawableUBO) == 22 * 16, "wrong size");
 
 struct alignas(16) SymbolTilePropsUBO {
     /*  0 */ /*bool*/ int is_text;
@@ -207,8 +223,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         size = drawable.size;
     }
 
+    // Sample DEM elevation at the symbol anchor
+    const float ele = get_elevation(
+        a_pos, demTexture, demSampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
+
     const float2 translated_a_pos = a_pos + drawable.translation;
-    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, 0.0, projection);
+    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, ele, projection);
 #if defined(PROJECTION_GLOBE)
     if (!drawable.pitch_with_map && projectedPoint.z > projectedPoint.w) {
         return {
@@ -237,7 +257,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     float symbol_rotation = 0.0;
     if (drawable.rotate_symbol) {
         // See comments in symbol_sdf.vertex
-        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), 0.0, projection);
+        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), ele, projection);
 
         const float2 a = projectedPoint.xy / projectedPoint.w;
         const float2 b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
@@ -255,7 +275,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     } else if (drawable.pitch_with_map) {
         projected_pos = drawable.label_plane_matrix * float4(projected_pos_xy + drawable.translation, 0.0, 1.0);
     } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, 0.0, projection);
+        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, ele, projection);
     }
 
     const float z = float(drawable.pitch_with_map) * projected_pos.z / projected_pos.w;
@@ -273,6 +293,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
+
+    // Fade out symbols hidden behind the terrain and in the distance haze
+    const half vis = half(calculate_visibility(projectedPoint, depthTexture, depthSampler, drawable.depth_enabled, paintParams.units_to_pixels.y) *
+                          haze_visibility(projectedPoint.w, drawable.haze_alpha, drawable.haze_ramp));
 
     return {
         .position     = position,
@@ -451,8 +475,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         size = drawable.size;
     }
 
+    // Sample DEM elevation at the symbol anchor
+    const float ele = get_elevation(
+        a_pos, demTexture, demSampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
+
     const float2 translated_a_pos = a_pos + drawable.translation;
-    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, 0.0, projection);
+    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, ele, projection);
 #if defined(PROJECTION_GLOBE)
     if (!drawable.pitch_with_map && projectedPoint.z > projectedPoint.w) {
         return {
@@ -463,18 +491,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     }
 #endif
     const float camera_to_anchor_distance = projectedPoint.w;
-    // If the label is pitched with the map, layout is done in pitched space,
-    // which makes labels in the distance smaller relative to viewport space.
-    // We counteract part of that effect by multiplying by the perspective ratio.
-    // If the label isn't pitched with the map, we do layout in viewport space,
-    // which makes labels in the distance larger relative to the features around
-    // them. We counteract part of that effect by dividing by the perspective ratio.
     const float distance_ratio = drawable.pitch_with_map ?
         camera_to_anchor_distance / paintParams.camera_to_center_distance :
         paintParams.camera_to_center_distance / camera_to_anchor_distance;
     const float perspective_ratio = clamp(
         0.5 + 0.5 * distance_ratio,
-        0.0, // Prevents oversized near-field symbols in pitched/overzoomed tiles
+        0.0,
         4.0);
 
     if (!drawable.is_offset) {
@@ -485,10 +507,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 
     float symbol_rotation = 0.0;
     if (drawable.rotate_symbol) {
-        // Point labels with 'rotation-alignment: map' are horizontal with respect to tile units
-        // To figure out that angle in projected space, we draw a short horizontal line in tile
-        // space, project it, and measure its angle in projected space.
-        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), 0.0, projection);
+        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), ele, projection);
 
         const float2 a = projectedPoint.xy / projectedPoint.w;
         const float2 b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
@@ -506,7 +525,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     } else if (drawable.pitch_with_map) {
         projected_pos = drawable.label_plane_matrix * float4(projected_pos_xy + drawable.translation, 0.0, 1.0);
     } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, 0.0, projection);
+        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, ele, projection);
     }
 
     const float z = float(drawable.pitch_with_map) * projected_pos.z / projected_pos.w;
@@ -524,6 +543,10 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
+
+    // Fade out symbols hidden behind the terrain and in the distance haze
+    const half vis = half(calculate_visibility(projectedPoint, depthTexture, depthSampler, drawable.depth_enabled, paintParams.units_to_pixels.y) *
+                          haze_visibility(projectedPoint.w, drawable.haze_alpha, drawable.haze_ramp));
 
     return {
         .position     = position,
@@ -760,8 +783,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         size = drawable.size;
     }
 
+    // Sample DEM elevation at the symbol anchor
+    const float ele = get_elevation(
+        a_pos, demTexture, demSampler, drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim, drawable.dem_exaggeration, drawable.dem_enabled);
+
     const float2 translated_a_pos = a_pos + drawable.translation;
-    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, 0.0, projection);
+    const float4 projectedPoint = projectTileWithElevation(translated_a_pos, ele, projection);
 #if defined(PROJECTION_GLOBE)
     if (!drawable.pitch_with_map && projectedPoint.z > projectedPoint.w) {
         return {
@@ -772,18 +799,12 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     }
 #endif
     const float camera_to_anchor_distance = projectedPoint.w;
-    // If the label is pitched with the map, layout is done in pitched space,
-    // which makes labels in the distance smaller relative to viewport space.
-    // We counteract part of that effect by multiplying by the perspective ratio.
-    // If the label isn't pitched with the map, we do layout in viewport space,
-    // which makes labels in the distance larger relative to the features around
-    // them. We counteract part of that effect by dividing by the perspective ratio.
     const float distance_ratio = drawable.pitch_with_map ?
         camera_to_anchor_distance / paintParams.camera_to_center_distance :
         paintParams.camera_to_center_distance / camera_to_anchor_distance;
     const float perspective_ratio = clamp(
         0.5 + 0.5 * distance_ratio,
-        0.0, // Prevents oversized near-field symbols in pitched/overzoomed tiles
+        0.0,
         4.0);
 
     if (!drawable.is_offset) {
@@ -794,10 +815,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 
     float symbol_rotation = 0.0;
     if (drawable.rotate_symbol) {
-        // Point labels with 'rotation-alignment: map' are horizontal with respect to tile units
-        // To figure out that angle in projected space, we draw a short horizontal line in tile
-        // space, project it, and measure its angle in projected space.
-        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), 0.0, projection);
+        const float4 offsetProjectedPoint = projectTileWithElevation(translated_a_pos + float2(1, 0), ele, projection);
 
         const float2 a = projectedPoint.xy / projectedPoint.w;
         const float2 b = offsetProjectedPoint.xy / offsetProjectedPoint.w;
@@ -816,7 +834,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     } else if (drawable.pitch_with_map) {
         projected_pos = drawable.label_plane_matrix * float4(projected_pos_xy + drawable.translation, 0.0, 1.0);
     } else {
-        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, 0.0, projection);
+        projected_pos = drawable.label_plane_matrix * projectTileWithElevation(projected_pos_xy + drawable.translation, ele, projection);
     }
 
     const float z = float(drawable.pitch_with_map) * projected_pos.z / projected_pos.w;

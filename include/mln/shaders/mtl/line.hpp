@@ -301,7 +301,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     const float4 projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    float4 rawPosition = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude.
@@ -501,7 +502,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     const float4 projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    float4 rawPosition = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -714,7 +716,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     const float4 projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    float4 rawPosition = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -986,7 +989,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     const float4 projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    float4 rawPosition = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
@@ -1227,7 +1231,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     const float4 projected_extrude = position - projected_no_extrude;
 #else
     const float4 projected_extrude = drawable.matrix * float4(dist / drawable.ratio, 0.0, 0.0);
-    const float4 position = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    float4 rawPosition = drawable.matrix * float4(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    const float4 position = apply_drape_transform(rawPosition, drawable.matrix, paintParams.drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
