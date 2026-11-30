@@ -1,4 +1,5 @@
 #include <mln/map/tile_projector.hpp>
+#include <mln/map/transform.hpp>
 #include <mln/map/transform_state.hpp>
 #include <mln/renderer/buckets/symbol_bucket.hpp>
 #include <mln/style/projection_definition.hpp>
@@ -498,4 +499,53 @@ TEST(CrossTileSymbolLayerIndex, offscreenSymbols) {
 // On the globe the anchors go through the sphere, not the tile matrix.
 TEST(CrossTileSymbolLayerIndex, offscreenSymbolsOnTheGlobe) {
     expectOffscreenSymbolsSkipped(true);
+}
+
+// A label that is off screen at sea level comes on screen when elevated by the terrain.
+TEST(CrossTileSymbolLayerIndex, offscreenSymbolsOnTerrain) {
+    Transform transform;
+    transform.resize({402, 874});
+    transform.jumpTo(CameraOptions()
+                         .withCenter(LatLng{50.808806, 15.098764})
+                         .withZoom(15.393)
+                         .withPitch(60.0)
+                         .withCenterAltitude(1213.7));
+    const TransformState& state = transform.getState();
+
+    const OverscaledTileID tileId(15, 0, 14, 8879, 5499);
+
+    const auto makeBucket = [] {
+        std::vector<SymbolInstance> instances;
+        instances.push_back(makeSymbolInstance(1322, 538, u"Javorový vrch"));
+        return SymbolBucket{makeMutable<style::SymbolLayoutProperties::PossiblyEvaluated>(),
+                            {},
+                            16.0f,
+                            1.0f,
+                            0,
+                            false,
+                            false,
+                            "test",
+                            std::move(instances),
+                            {},
+                            1.0f,
+                            false,
+                            {},
+                            false /*iconsInText*/};
+    };
+    const SymbolElevationFn summit = [](const Point<float>&) {
+        return 1268.0f;
+    };
+
+    uint32_t maxCrossTileID = 0;
+    CrossTileSymbolLayerIndex seaLevelIndex(maxCrossTileID);
+    auto seaLevel = makeBucket();
+    seaLevelIndex.addBucket(tileId, TileProjector(state, tileId.toUnwrapped()), seaLevel);
+    EXPECT_EQ(seaLevel.symbolInstances.at(0).getCrossTileID(), SymbolInstance::invalidCrossTileID)
+        << "at sea level the anchor projects off screen";
+
+    CrossTileSymbolLayerIndex terrainIndex(maxCrossTileID);
+    auto onTerrain = makeBucket();
+    terrainIndex.addBucket(tileId, TileProjector(state, tileId.toUnwrapped()), onTerrain, &summit);
+    EXPECT_NE(onTerrain.symbolInstances.at(0).getCrossTileID(), SymbolInstance::invalidCrossTileID)
+        << "on the terrain the label is on screen and keeps an ID";
 }
