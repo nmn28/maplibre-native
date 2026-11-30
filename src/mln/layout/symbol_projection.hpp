@@ -96,7 +96,10 @@ public:
         points.assign(vertexCount, std::nullopt);
         occluded = false;
     }
-    const ProjectedTilePoint& get(std::size_t index, const GeometryCoordinates& line, const LabelPlaneProjector&);
+    const ProjectedTilePoint& get(std::size_t index,
+                                  const GeometryCoordinates& line,
+                                  const LabelPlaneProjector&,
+                                  const SymbolElevationFn* getElevation = nullptr);
     /// Whether any vertex projected so far is behind the globe's horizon.
     bool anyOccluded() const { return occluded; }
 

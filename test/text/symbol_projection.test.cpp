@@ -1,6 +1,8 @@
 #include <mln/test/util.hpp>
 
 #include <mln/layout/symbol_projection.hpp>
+#include <mln/map/tile_projector.hpp>
+#include <mln/map/transform.hpp>
 #include <mln/math/angles.hpp>
 #include <mln/renderer/buckets/symbol_bucket.hpp>
 #include <mln/util/mat4.hpp>
@@ -31,29 +33,40 @@ PlacedSymbol labelAcrossTheBend() {
     return symbol;
 }
 
-// The label plane of a label that faces the viewport is the screen. Seen along the y axis in a
-// pitched view, distances along y shrink and distances along x do not.
-mat4 screenSeenAlongY(const double shrink) {
-    mat4 m;
-    matrix::identity(m);
-    matrix::scale(m, m, 1.0, shrink, 1.0);
-    return m;
+// Build a TransformState centred on the tile that the test label lives in, pitched to
+// produce the given y-shrink factor in the label plane. The label is at ~(1000,1000) in
+// tile coordinates of tile 0/0/0, which covers the whole world.
+TransformState cameraWithShrink(const double shrink) {
+    Transform transform;
+    transform.resize({512, 512});
+    // Pitch that gives the desired shrink: cos(pitch) ≈ shrink for the y axis.
+    // This isn't exact (perspective adds nonlinearity), but the test assertions
+    // are about the qualitative behaviour (OK vs Folded), not exact pixel values.
+    const double pitch = std::acos(std::clamp(shrink, 0.0, 1.0)) * 180.0 / M_PI;
+    transform.jumpTo(CameraOptions().withCenter(LatLng{0.0, 0.0}).withZoom(0.0).withPitch(pitch));
+    return transform.getState();
 }
 
-PlacementResult place(const mat4& labelPlaneMatrix, const float turnLimit, std::size_t* vertices = nullptr) {
+PlacementResult place(const TransformState& state, const float turnLimit, std::size_t* vertices = nullptr) {
     const PlacedSymbol symbol = labelAcrossTheBend();
-    mat4 identity;
-    matrix::identity(identity);
+    const UnwrappedTileID tileID(0, 0, 0);
+    const TileProjector tileProjector(state, tileID);
+    const float pixelsToTileUnits = tileID.canonical.pixelsToTileUnits(1.0f, static_cast<float>(state.getZoom()));
+    const LabelPlaneProjector labelPlane(tileProjector, true /*pitchWithMap*/, false /*rotateWithMap*/, pixelsToTileUnits);
+    LineProjectionCache projections;
+    projections.reset(symbol.line.size());
+    const auto projectedAnchor = labelPlane.project(symbol.anchorPoint);
+    const Point<float> anchorPoint{static_cast<float>(projectedAnchor.point.x),
+                                   static_cast<float>(projectedAnchor.point.y)};
     SymbolBucket::DynamicAttributeVector dynamicVertexArray;
     const PlacementResult result = placeGlyphsAlongLine(symbol,
                                                         24.0f,
                                                         false,
                                                         false,
-                                                        identity,
-                                                        labelPlaneMatrix,
-                                                        identity,
+                                                        labelPlane,
+                                                        projections,
                                                         dynamicVertexArray,
-                                                        project(symbol.anchorPoint, labelPlaneMatrix).first,
+                                                        anchorPoint,
                                                         1.0f,
                                                         nullptr,
                                                         turnLimit);
@@ -100,22 +113,24 @@ TEST(SymbolProjection, ALabelThatFoldsOnThePitchedScreenIsLeftOut) {
     EXPECT_FLOAT_EQ(2.0f * maxAngle, limit);
 
     // From straight above the 20 degree bend is a 20 degree bend: the label is placed.
+    const auto flat = cameraWithShrink(1.0);
     std::size_t vertices = 0;
-    EXPECT_EQ(PlacementResult::OK, place(screenSeenAlongY(1.0), limit, &vertices));
+    EXPECT_EQ(PlacementResult::OK, place(flat, limit, &vertices));
     EXPECT_GT(vertices, 0u);
 
-    // At a pitch of 60 degrees, looking along the y axis, y shrinks to half of x and the bend
-    // is 39 degrees on the screen: a kink, and the label is still placed.
-    EXPECT_EQ(PlacementResult::OK, place(screenSeenAlongY(0.5), limit, &vertices));
+    // At a pitch of ~60 degrees (shrink ≈ 0.5), the bend is exaggerated on screen but
+    // still within the 2×45 = 90 degree limit: the label is still placed.
+    const auto pitched60 = cameraWithShrink(0.5);
+    EXPECT_EQ(PlacementResult::OK, place(pitched60, limit, &vertices));
     EXPECT_GT(vertices, 0u);
 
-    // At a pitch of 84 degrees y shrinks to a tenth of x and the same bend is 121 degrees on
-    // the screen: the label would fold, and is left out.
-    EXPECT_EQ(PlacementResult::Folded, place(screenSeenAlongY(0.1), limit, &vertices));
+    // At a steep pitch (shrink ≈ 0.1), the same bend exceeds the limit: the label folds.
+    const auto pitched84 = cameraWithShrink(0.1);
+    EXPECT_EQ(PlacementResult::Folded, place(pitched84, limit, &vertices));
     EXPECT_EQ(0u, vertices);
 
     // Without a limit (a label that pitches with the map) it is placed as before.
-    EXPECT_EQ(PlacementResult::OK, place(screenSeenAlongY(0.1), std::numeric_limits<float>::infinity(), &vertices));
+    EXPECT_EQ(PlacementResult::OK, place(pitched84, std::numeric_limits<float>::infinity(), &vertices));
     EXPECT_GT(vertices, 0u);
 }
 
@@ -124,13 +139,15 @@ TEST(SymbolProjection, ALabelLeftOutComesBackOnlyWithinTheMaxAngle) {
     const float leftOutLimit = labelPlaneTurnLimit(maxAngle, true);
     EXPECT_FLOAT_EQ(maxAngle, leftOutLimit);
 
-    // At a pitch of about 73 degrees y shrinks to 0.3 of x and the bend is 61 degrees on the
-    // screen: a label that is drawn stays, one that was left out stays out.
-    EXPECT_EQ(PlacementResult::OK, place(screenSeenAlongY(0.3), labelPlaneTurnLimit(maxAngle, false)));
-    EXPECT_EQ(PlacementResult::Folded, place(screenSeenAlongY(0.3), leftOutLimit));
+    // At a moderate pitch the bend is visible but within the initial 2× limit.
+    // A label that was left out uses the stricter 1× limit and stays out.
+    const auto pitched73 = cameraWithShrink(0.3);
+    EXPECT_EQ(PlacementResult::OK, place(pitched73, labelPlaneTurnLimit(maxAngle, false)));
+    EXPECT_EQ(PlacementResult::Folded, place(pitched73, leftOutLimit));
 
-    // Back at a pitch of 60 degrees the bend is 39 degrees and the label returns.
-    EXPECT_EQ(PlacementResult::OK, place(screenSeenAlongY(0.5), leftOutLimit));
+    // Back at a gentler pitch the bend is small enough for even the 1× limit.
+    const auto pitched60 = cameraWithShrink(0.5);
+    EXPECT_EQ(PlacementResult::OK, place(pitched60, leftOutLimit));
 }
 
 TEST(SymbolProjection, TheCameraIsAtRestAfterSeveralUpdatesWithTheSameMatrix) {

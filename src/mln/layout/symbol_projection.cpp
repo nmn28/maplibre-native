@@ -168,10 +168,13 @@ LabelPlaneProjector::LabelPlaneProjector(const TileProjector& tile_,
 
 const ProjectedTilePoint& LineProjectionCache::get(std::size_t index,
                                                    const GeometryCoordinates& line,
-                                                   const LabelPlaneProjector& labelPlane) {
+                                                   const LabelPlaneProjector& labelPlane,
+                                                   const SymbolElevationFn* getElevation) {
     auto& cached = points[index];
     if (!cached) {
-        cached = labelPlane.project(convertPoint<float>(line.at(index)));
+        const auto pt = convertPoint<float>(line.at(index));
+        const double elev = getElevation ? static_cast<double>((*getElevation)(pt)) : 0.0;
+        cached = labelPlane.project(pt, elev);
         occluded |= cached->occluded;
     }
     return *cached;
@@ -260,14 +263,16 @@ Point<float> projectTruncatedLineSegment(const Point<float>& previousTilePoint,
                                          const Point<float>& currentTilePoint,
                                          const Point<float>& previousProjectedPoint,
                                          const float minimumLength,
-                                         const LabelPlaneProjector& labelPlane) {
+                                         const LabelPlaneProjector& labelPlane,
+                                         const SymbolElevationFn* getElevation = nullptr) {
     // We are assuming "previousTilePoint" won't project to a point within one
     // unit of the camera plane If it did, that would mean our label extended
     // all the way out from within the viewport to a (very distant) point near
     // the plane of the camera. We wouldn't be able to render the label anyway
     // once it crossed the plane of the camera.
-    const auto projectedUnit = labelPlane.project(previousTilePoint +
-                                                    util::unit<float>(previousTilePoint - currentTilePoint));
+    const auto unitPt = previousTilePoint + util::unit<float>(previousTilePoint - currentTilePoint);
+    const double elev = getElevation ? static_cast<double>((*getElevation)(unitPt)) : 0.0;
+    const auto projectedUnit = labelPlane.project(unitPt, elev);
     const Point<float> projectedUnitVertex{static_cast<float>(projectedUnit.point.x),
                                            static_cast<float>(projectedUnit.point.y)};
     const Point<float> projectedUnitSegment = previousProjectedPoint - projectedUnitVertex;
@@ -286,7 +291,8 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
                                                const std::vector<float>& tileDistances,
                                                const LabelPlaneProjector& labelPlane,
                                                LineProjectionCache& projections,
-                                               const bool returnTileDistance) {
+                                               const bool returnTileDistance,
+                                               const SymbolElevationFn* getElevation = nullptr) {
     const float combinedOffsetX = flip ? offsetX - lineOffsetX : offsetX + lineOffsetX;
 
     int16_t dir = combinedOffsetX > 0 ? 1 : -1;
@@ -319,7 +325,7 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
         }
 
         prev = current;
-        const ProjectedTilePoint& projection = projections.get(currentIndex, line, labelPlane);
+        const ProjectedTilePoint& projection = projections.get(currentIndex, line, labelPlane, getElevation);
         if (projection.signedDistanceFromCamera > 0) {
             current = {static_cast<float>(projection.point.x), static_cast<float>(projection.point.y)};
         } else {
@@ -330,7 +336,7 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
                                                        : convertPoint<float>(line.at(currentIndex - dir));
             const Point<float> currentTilePoint = convertPoint<float>(line.at(currentIndex));
             current = projectTruncatedLineSegment(
-                previousTilePoint, currentTilePoint, prev, absOffsetX - distanceToPrev + 1, labelPlane);
+                previousTilePoint, currentTilePoint, prev, absOffsetX - distanceToPrev + 1, labelPlane, getElevation);
         }
 
         distanceToPrev += currentSegmentDistance;
@@ -385,7 +391,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const 
                                                                       symbol.tileDistances,
                                                                       labelPlane,
                                                                       projections,
-                                                                      returnTileDistance);
+                                                                      returnTileDistance,
+                                                                      getElevation);
     if (!firstPlacedGlyph) return {};
 
     std::optional<PlacedGlyph> lastPlacedGlyph = placeGlyphAlongLine(fontScale * lastGlyphOffset,
@@ -399,7 +406,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const 
                                                                      symbol.tileDistances,
                                                                      labelPlane,
                                                                      projections,
-                                                                     returnTileDistance);
+                                                                     returnTileDistance,
+                                                                     getElevation);
     if (!lastPlacedGlyph) return {};
     // A line label with any vertex behind the planet is hidden whole.
     if (projections.anyOccluded()) return {};
@@ -538,7 +546,8 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
                                                    symbol.tileDistances,
                                                    labelPlane,
                                                    projections,
-                                                   false);
+                                                   false,
+                                                   getElevation);
             if (placedGlyph) {
                 placedGlyphs.push_back(*placedGlyph);
             } else {
@@ -555,12 +564,14 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
         // So, determine whether to flip based on projected angle of the line segment it's on
         if (keepUpright && !flip) {
             const auto toClip = [&](const Point<float>& p) {
-                const auto projected = labelPlane.toClipSpaceFromTile(p);
+                const double elev = getElevation ? static_cast<double>((*getElevation)(p)) : 0.0;
+                const auto projected = labelPlane.toClipSpaceFromTile(p, elev);
                 return Point<float>{static_cast<float>(projected.point.x), static_cast<float>(projected.point.y)};
             };
             const Point<float> a = toClip(symbol.anchorPoint);
             const Point<float> tileSegmentEnd = convertPoint<float>(symbol.line.at(symbol.segment + 1));
-            const ProjectedTilePoint projectedVertex = labelPlane.toClipSpaceFromTile(tileSegmentEnd);
+            const double segEndElev = getElevation ? static_cast<double>((*getElevation)(tileSegmentEnd)) : 0.0;
+            const ProjectedTilePoint projectedVertex = labelPlane.toClipSpaceFromTile(tileSegmentEnd, segEndElev);
             // We know the anchor will be in the viewport, but the end of the
             // line segment may be behind the plane of the camera, in which case
             // we can use a point at any arbitrary (closer) point on the
@@ -568,7 +579,7 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
             const Point<float> b = (projectedVertex.signedDistanceFromCamera > 0)
                                        ? Point<float>{static_cast<float>(projectedVertex.point.x),
                                                       static_cast<float>(projectedVertex.point.y)}
-                                       : projectTruncatedLineSegment(symbol.anchorPoint, tileSegmentEnd, a, 1, labelPlane);
+                                       : projectTruncatedLineSegment(symbol.anchorPoint, tileSegmentEnd, a, 1, labelPlane, getElevation);
 
             auto orientationChange = requiresOrientationChange(symbol.writingModes, a, b, aspectRatio);
             if (orientationChange) {
@@ -587,7 +598,8 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
                                                                      symbol.tileDistances,
                                                                      labelPlane,
                                                                      projections,
-                                                                     false);
+                                                                     false,
+                                                                     getElevation);
         if (!singleGlyph || projections.anyOccluded()) return PlacementResult::NotEnoughRoom;
 
         placedGlyphs.push_back(*singleGlyph);
@@ -675,7 +687,7 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
                                                         {placedSymbol.anchorPoint.x, placedSymbol.anchorPoint.y}))
                                               : fontSize / perspectiveRatio;
 
-        const auto projectedAnchor = labelPlane.project(placedSymbol.anchorPoint).point;
+        const auto projectedAnchor = labelPlane.project(placedSymbol.anchorPoint, anchorElev).point;
         const Point<float> anchorPoint{static_cast<float>(projectedAnchor.x), static_cast<float>(projectedAnchor.y)};
         // At rest the labels are those of a fresh view: only a moving camera holds a label out.
         const float turnLimit = checkTurn
