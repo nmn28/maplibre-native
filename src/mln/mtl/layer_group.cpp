@@ -76,14 +76,55 @@ void LayerGroup::render(RenderOrchestrator&, PaintParameters& parameters) {
         stencilMode3d = parameters.stencilModeFor3D();
         renderPass.getMetalEncoder()->setStencilReferenceValue(stencilMode3d.ref);
     }
-    const auto getDepthStencilState = [&](bool depth, bool stencil) -> const MTLDepthStencilStatePtr& {
-        auto& state = depth ? (stencil ? stateDepthStencil : stateDepth) : (stencil ? stateStencil : stateNone);
-        if (!state) {
-            state = context.makeDepthStencilState(depth ? parameters.depthModeFor3D() : gfx::DepthMode::disabled(),
-                                                  stencil ? stencilMode3d : gfx::StencilMode::disabled(),
-                                                  renderable);
+    const auto getDepthStencilState = [&](const gfx::Drawable& d, bool stencil) -> const MTLDepthStencilStatePtr& {
+        // Globe distinguishes ReadOnly vs ReadWrite depth masks; terrain adds stencil.
+        // Stencil states aren't cached across frames (stencilModeFor3D changes ref),
+        // so they go in frame-local optionals. Depth-only states persist in members.
+        const bool depth = d.getEnableDepth();
+        if (!depth) {
+            if (stencil) {
+                if (!stateStencil) {
+                    stateStencil = context.makeDepthStencilState(
+                        gfx::DepthMode::disabled(), stencilMode3d, renderable);
+                }
+                return *stateStencil;
+            }
+            if (!stateNone) {
+                stateNone = context.makeDepthStencilState(
+                    gfx::DepthMode::disabled(), gfx::StencilMode::disabled(), renderable);
+            }
+            return *stateNone;
         }
-        return *state;
+        const auto maskType = d.getDepthType();
+        if (maskType == gfx::DepthMaskType::ReadOnly) {
+            if (stencil) {
+                if (!stateDepthStencil) {
+                    stateDepthStencil = context.makeDepthStencilState(
+                        parameters.depthModeFor3D(gfx::DepthMaskType::ReadOnly), stencilMode3d, renderable);
+                }
+                return *stateDepthStencil;
+            }
+            if (!stateDepthReadOnly) {
+                stateDepthReadOnly = context.makeDepthStencilState(
+                    parameters.depthModeFor3D(gfx::DepthMaskType::ReadOnly),
+                    gfx::StencilMode::disabled(), renderable);
+            }
+            return *stateDepthReadOnly;
+        }
+        // ReadWrite
+        if (stencil) {
+            if (!stateDepthStencil) {
+                stateDepthStencil = context.makeDepthStencilState(
+                    parameters.depthModeFor3D(gfx::DepthMaskType::ReadWrite), stencilMode3d, renderable);
+            }
+            return *stateDepthStencil;
+        }
+        if (!stateDepthReadWrite) {
+            stateDepthReadWrite = context.makeDepthStencilState(
+                parameters.depthModeFor3D(gfx::DepthMaskType::ReadWrite),
+                gfx::StencilMode::disabled(), renderable);
+        }
+        return *stateDepthReadWrite;
     };
 
     bool bindUBOs = false;
@@ -104,7 +145,7 @@ void LayerGroup::render(RenderOrchestrator&, PaintParameters& parameters) {
         // 2D drawables set their own depth-stencil state inside draw()
         if (features3d && drawable.getIs3D()) {
             renderPass.setDepthStencilState(
-                getDepthStencilState(drawable.getEnableDepth(), drawable.getEnableStencil()));
+                getDepthStencilState(drawable, drawable.getEnableStencil()));
         }
 
         drawable.draw(parameters);

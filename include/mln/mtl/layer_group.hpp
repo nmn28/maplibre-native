@@ -34,18 +34,14 @@ public:
     gfx::UniformBufferArray& mutableUniformBuffers() override { return uniformBuffers; };
 
 protected:
+    UniformBufferArray uniformBuffers;
+
+    // Depth-stencil states for 3D drawables, cached across frames.
+    // mtl::Drawable::draw sets no depth-stencil state when a drawable is 3D
+    // (the layer group owns it), so the group must provide it.
     std::optional<MTLDepthStencilStatePtr> stateDepthReadOnly;
     std::optional<MTLDepthStencilStatePtr> stateDepthReadWrite;
     std::optional<MTLDepthStencilStatePtr> stateNone;
-    UniformBufferArray uniformBuffers;
-
-    // Depth-only / no-op depth-stencil states for 3D drawables, cached across
-    // frames like TileLayerGroup's: mtl::Drawable::draw sets no depth-stencil
-    // state when a drawable is 3D (the layer group owns it, so every 3D drawable
-    // in the group shares one stencilModeFor3D value), so the group must provide
-    // it or the encoder default applies - depth test Always, write off.
-    std::optional<MTLDepthStencilStatePtr> stateNone;
-    std::optional<MTLDepthStencilStatePtr> stateDepth;
 };
 
 } // namespace mtl
