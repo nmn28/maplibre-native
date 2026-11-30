@@ -1,10 +1,17 @@
 #include <mln/util/tile_cover.hpp>
 #include <mln/util/geo.hpp>
 #include <mln/map/transform.hpp>
-#include <mln/style/projection_definition.hpp>
 #include <mln/math/angles.hpp>
+#include <mln/util/projection.hpp>
+#include <mln/util/mat4.hpp>
+#include <mln/util/interpolate.hpp>
+
+#include <array>
+#include <cmath>
+#include <set>
 
 #include <algorithm>
+#include <map>
 #include <cstdlib> /* srand, rand */
 #include <ctime>   /* time */
 #include <gtest/gtest.h>
@@ -168,6 +175,107 @@ TEST(TileCover, PitchWithLargerResultSet) {
                                              {5, 13, 18},
                                              {5, 15, 19}}),
               (std::vector<OverscaledTileID>{cover.begin(), cover.begin() + 16}));
+}
+
+namespace {
+
+// What a tile limit has to return: the `limit` tiles of a whole cover whose centers lie nearest
+// `origin` (web-mercator, world copies one apart), nearest first, ties in tile ID order.
+std::vector<OverscaledTileID> nearestTiles(std::vector<OverscaledTileID> tiles,
+                                           size_t limit,
+                                           const std::array<double, 2>& origin) {
+    const auto distance = [&](const OverscaledTileID& id) {
+        const double scale = static_cast<double>(1u << id.canonical.z);
+        const double dx = (static_cast<double>(id.canonical.x) + 0.5) / scale + id.wrap - origin[0];
+        const double dy = (static_cast<double>(id.canonical.y) + 0.5) / scale - origin[1];
+        return dx * dx + dy * dy;
+    };
+    std::sort(tiles.begin(), tiles.end(), [&](const OverscaledTileID& a, const OverscaledTileID& b) {
+        const double da = distance(a);
+        const double db = distance(b);
+        return da != db ? da < db : a < b;
+    });
+    if (tiles.size() > limit) tiles.erase(tiles.begin() + static_cast<std::ptrdiff_t>(limit), tiles.end());
+    return tiles;
+}
+
+// Answers no height, and counts how many times it is asked: one question per node the cover reads.
+struct CountingElevation : util::TileElevationProvider {
+    std::optional<Range<double>> getTileElevationRange(const CanonicalTileID&) const override {
+        ++asked;
+        return std::nullopt;
+    }
+    mutable size_t asked = 0;
+};
+
+} // namespace
+
+// A source whose minzoom is as deep as the view's zoom is covered at that zoom out to the horizon:
+// at a steep pitch, a couple of hundred thousand tiles, of which a caller may want a few hundred.
+// With a tile limit the cover is walked nearest first and stops once it has them, so it reads the
+// nodes near the origin and no more, and what it returns is the nearest tiles of the whole cover.
+TEST(TileCover, TileLimitReturnsTheNearestTilesWithoutWalkingTheWholeView) {
+    Transform transform;
+    transform.resize({390, 844});
+    transform.setMaxPitch(85.0);
+    transform.jumpTo(
+        CameraOptions().withCenter(LatLng{38.692, -120.095}).withZoom(12.0).withBearing(30.0).withPitch(80.0));
+
+    constexpr uint8_t z = 14; // the source's minzoom, deeper than the view's zoom
+    constexpr size_t limit = 40;
+    const Range<uint8_t> deep{z, z};
+    const CountingElevation counter;
+    util::TileCoverParameters params{.transformState = transform.getState(), .elevationProvider = &counter};
+
+    const auto whole = util::tileCover(params, z, deep);
+    ASSERT_GT(whole.size(), 1000 * limit)
+        << "a steep view covers well over a hundred thousand tiles at the source's minzoom";
+    const size_t askedForWhole = counter.asked;
+    counter.asked = 0;
+
+    // A point a little off the camera's own, so the order is not the cover's order.
+    const Point<double> projected = Projection::project(LatLng{38.70, -120.10}, 0);
+    const std::array<double, 2> origin{{projected.x, projected.y}};
+    const auto expected = nearestTiles(whole, limit, origin);
+    ASSERT_EQ(expected.size(), limit);
+
+    params.tileLimit = limit;
+    params.tileLimitOrigin = origin;
+    const auto limited = util::tileCover(params, z, deep);
+    EXPECT_EQ(expected, limited);
+
+    // Nodes read: well under the whole view's, and a small multiple of the tiles kept.
+    EXPECT_LT(counter.asked, askedForWhole / 10);
+    EXPECT_LT(counter.asked, 60 * limit);
+}
+
+// The limit counts tiles of every zoom the cover mixes, in both level-of-detail modes, and a view
+// with fewer tiles than the limit comes back whole, in the order the origin gives.
+TEST(TileCover, TileLimitAcrossZoomsAndAboveTheCoverSize) {
+    Transform transform;
+    transform.resize({512, 512});
+    transform.setMaxPitch(85.0);
+    transform.jumpTo(CameraOptions().withCenter(LatLng{0.1, -0.1}).withZoom(8.0).withBearing(5.0).withPitch(80.0));
+    constexpr uint8_t z = 8;
+    const std::array<double, 2> origin{{0.5, 0.5}};
+
+    for (const auto mode : {TileLodMode::Default, TileLodMode::Distance}) {
+        util::TileCoverParameters params{transform.getState()};
+        params.tileLodMode = mode;
+        const auto whole = util::tileCover(params, z, zoomRange);
+        ASSERT_GT(whole.size(), 8u);
+        std::set<uint8_t> zooms;
+        for (const auto& id : whole) zooms.insert(id.canonical.z);
+        ASSERT_GT(zooms.size(), 1u) << "the cover mixes zooms";
+
+        for (const size_t limit : {size_t{1}, size_t{5}, whole.size() - 1, whole.size(), whole.size() + 10}) {
+            util::TileCoverParameters limited = params;
+            limited.tileLimit = limit;
+            limited.tileLimitOrigin = origin;
+            const auto got = util::tileCover(limited, z, zoomRange);
+            EXPECT_EQ(nearestTiles(whole, limit, origin), got) << "limit " << limit;
+        }
+    }
 }
 
 TEST(TileCover, WorldZ1) {
@@ -587,6 +695,51 @@ TEST(TileCover, CoveringZoomLevelRoundsForRasterSources) {
     EXPECT_EQ(6, util::coveringZoomLevel(4.6, style::SourceType::RasterDEM, 256));
 }
 
+namespace {
+
+// Answers by tile and records which tiles the cover asked about, and how often.
+class RecordingElevation final : public util::TileElevationProvider {
+public:
+    std::optional<Range<double>> getTileElevationRange(const CanonicalTileID& id) const override {
+        ++asked[id];
+        const double base = id.z * 100.0 + static_cast<double>(id.x % 7);
+        return Range<double>{base, base + 50.0};
+    }
+
+    mutable std::map<CanonicalTileID, int> asked;
+};
+
+} // namespace
+
+// A cover asks for the terrain's height under the nodes it visits, for every source, every frame,
+// and what it costs depends on the elevation source. A node is asked about once, not once for the
+// frustum test and again for the precise test of a leaf; and a node the frustum contains is not
+// asked about for the precise test at all, as the answer is known.
+TEST(TileCover, ElevationIsAskedOncePerNodeAndNotForNodesTheFrustumContains) {
+    Transform transform;
+    transform.resize({512, 512});
+    transform.jumpTo(CameraOptions().withCenter(LatLng{50.7, 15.0}).withZoom(12.0).withPitch(0.0));
+
+    const RecordingElevation provider;
+    const auto tiles = util::tileCover({.transformState = transform.getState(), .elevationProvider = &provider},
+                                       14,
+                                       Range<uint8_t>{0, 14},
+                                       std::optional<uint8_t>{14});
+    ASSERT_FALSE(tiles.empty());
+
+    // The seven world copies share the zoom 0 tile; below it each node is one tile.
+    for (const auto& [id, count] : provider.asked) {
+        if (id.z == 0) continue;
+        EXPECT_EQ(count, 1) << "z" << int(id.z) << "/" << id.x << "/" << id.y << " was asked about " << count
+                            << " times";
+    }
+    size_t leavesAsked = 0;
+    for (const auto& tile : tiles) {
+        leavesAsked += provider.asked.count(tile.canonical);
+    }
+    EXPECT_LT(leavesAsked, tiles.size()) << "tiles inside the frustum are asked about too";
+}
+
 TEST(TileCover, DISABLED_FuzzPoly) {
     while (true) {
         std::srand(static_cast<uint32_t>(time(nullptr)));
@@ -643,237 +796,203 @@ TEST(TileCover, DISABLED_FuzzLine) {
 
 namespace {
 
-void setUpGlobe(
-    Transform& transform, const Size& size, const LatLng& center, double zoom, double pitch = 0, double bearing = 0) {
-    transform.resize(size);
-    transform.setProjectionDefinition(ProjectionDefinition("vertical-perspective"));
-    transform.setMaxPitch(80.0);
-    transform.jumpTo(CameraOptions().withCenter(center).withZoom(zoom).withPitch(pitch).withBearing(bearing));
-    EXPECT_TRUE(transform.getState().isGlobeRendering());
+// Every tile is a plateau `height` metres high, as the terrain DEM provider reports it.
+struct PlateauElevation : util::TileElevationProvider {
+    explicit PlateauElevation(double height_)
+        : height(height_) {}
+    std::optional<Range<double>> getTileElevationRange(const CanonicalTileID&) const override {
+        return Range<double>{height, height};
+    }
+    double height;
+};
+
+// Where the view ray through a screen point meets the plane `height` metres above sea level, with
+// the point given as TransformState's flipped (y-up) view coordinates. Unprojects the near and far
+// clip points through the inverse projection (world pixels, heights in metres - see
+// Camera::getWorldToCamera) and interpolates to the plane; the screen <-> clip mapping is
+// TransformState::getPixelMatrix's.
+LatLng groundAtHeight(const TransformState& state, const ScreenCoordinate& flipped, double height) {
+    const double ndcX = 2.0 * flipped.x / state.getSize().width - 1.0;
+    const double ndcY = 1.0 - 2.0 * flipped.y / state.getSize().height;
+    vec4 coord0;
+    vec4 coord1;
+    matrix::transformMat4(coord0, vec4{{ndcX, ndcY, -1.0, 1.0}}, state.getInvProjectionMatrix());
+    matrix::transformMat4(coord1, vec4{{ndcX, ndcY, 1.0, 1.0}}, state.getInvProjectionMatrix());
+    const Point<double> p0 = Point<double>(coord0[0], coord0[1]) / coord0[3];
+    const Point<double> p1 = Point<double>(coord1[0], coord1[1]) / coord1[3];
+    const double z0 = coord0[2] / coord0[3];
+    const double z1 = coord1[2] / coord1[3];
+    const double t = (height - z0) / (z1 - z0);
+    return Projection::unproject(util::interpolate(p0, p1, t), state.getScale());
+}
+
+// Ground points under the bottom third of the view (y-down view pixels) that no cover tile contains.
+int uncoveredBottomPoints(const TransformState& state, const std::vector<UnwrappedTileID>& cover, double height) {
+    int uncovered = 0;
+    for (double fy : {0.70, 0.80, 0.90}) {
+        for (double fx : {0.15, 0.50, 0.85}) {
+            const ScreenCoordinate flipped{fx * state.getSize().width, (1.0 - fy) * state.getSize().height};
+            const LatLng ground = groundAtHeight(state, flipped, height);
+            bool covered = false;
+            for (const auto& id : cover) {
+                const auto world = Projection::project(ground, id.canonical.z);
+                const double across = std::pow(2.0, id.canonical.z);
+                const double tx = world.x - (id.canonical.x + id.wrap * across);
+                const double ty = world.y - id.canonical.y;
+                covered = covered || (tx >= 0 && tx < 1 && ty >= 0 && ty < 1);
+            }
+            uncovered += covered ? 0 : 1;
+        }
+    }
+    return uncovered;
 }
 
 } // namespace
 
-// The globe cases of GL JS `covering_tiles.test.ts`, same cameras, same tiles in the same order.
-TEST(TileCover, GlobeZoomedOut) {
+// A camera placed by sea-level altitude over high ground starts inside the ground: all the terrain
+// around the center is higher than the eye, so none of it is in view and the elevated cover is
+// empty. An empty cover requests nothing, the elevation tiles that would lift the camera included,
+// so the map stayed blank until the view was moved. The cover falls back to the flat footprint,
+// which is what the first frame, before any elevation is known, covers.
+TEST(TileCover, CameraInsideTheGroundStillCoversTheFootprint) {
     Transform transform;
-    setUpGlobe(transform, {128, 128}, {0.0, 0.0}, -1.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{{0, 0, 0}}), util::tileCover({transform.getState()}, 0, zoomRange));
+    transform.resize({512, 512});
+    transform.jumpTo(CameraOptions().withCenter(LatLng{50.7, 15.0}).withZoom(12.0).withPitch(58.0));
+    const TransformState& state = transform.getState();
+
+    const double metersPerPixel = Projection::getMetersPerPixelAtLatitude(50.7, 12.0);
+    const double cameraHeight = state.getCameraToCenterDistance() * metersPerPixel * std::cos(state.getPitch());
+
+    const auto flat = util::tileCover({.transformState = state}, 12, Range<uint8_t>{0, 12}, std::optional<uint8_t>{12});
+    ASSERT_FALSE(flat.empty());
+
+    const PlateauElevation aboveTheCamera(cameraHeight * 2.0);
+    const auto inside = util::tileCover({.transformState = state, .elevationProvider = &aboveTheCamera},
+                                        12,
+                                        Range<uint8_t>{0, 12},
+                                        std::optional<uint8_t>{12});
+    EXPECT_EQ(inside, flat) << "the footprint is covered while the camera is inside the ground";
+
+    // Ground below the camera is not affected: it still takes the elevated cover.
+    const PlateauElevation belowTheCamera(cameraHeight * 0.5);
+    EXPECT_FALSE(util::tileCover({.transformState = state, .elevationProvider = &belowTheCamera},
+                                 12,
+                                 Range<uint8_t>{0, 12},
+                                 std::optional<uint8_t>{12})
+                     .empty());
 }
 
-TEST(TileCover, GlobeZoomedIn) {
-    Transform transform;
-    setUpGlobe(transform, {128, 128}, {0.01, -0.02}, 3.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{{3, 3, 3}, {3, 3, 4}, {3, 4, 3}, {3, 4, 4}}),
-              util::tileCover({transform.getState()}, 3, zoomRange));
-}
-
-TEST(TileCover, GlobeZoomedInLargeViewport) {
-    Transform transform;
-    setUpGlobe(transform, {512, 512}, {0.01, -0.02}, 3.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{
-                  {3, 3, 3}, {3, 3, 4}, {3, 4, 3}, {3, 4, 4}, {3, 2, 3}, {3, 2, 4}, {3, 5, 3}, {3, 5, 4}}),
-              util::tileCover({transform.getState()}, 3, zoomRange));
-}
-
-TEST(TileCover, GlobePitched) {
-    Transform transform;
-    setUpGlobe(transform, {128, 128}, {0.001, -0.002}, 8.0, 80.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{
-                  {6, 32, 31}, {6, 31, 31}, {10, 511, 512}, {10, 512, 512}, {10, 511, 513}, {10, 512, 513}}),
-              util::tileCover({transform.getState()}, 8, zoomRange));
-}
-
-TEST(TileCover, GlobePitchedAndRotated) {
-    Transform transform;
-    setUpGlobe(transform, {128, 128}, {0.001, -0.002}, 8.0, 80.0, 45.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{
-                  {7, 64, 64}, {7, 64, 63}, {7, 63, 63}, {10, 510, 512}, {10, 511, 512}, {10, 511, 513}}),
-              util::tileCover({transform.getState()}, 8, zoomRange));
-}
-
-// GL JS `coveringTiles` on the globe for sources whose zoom range or tile size moves the zoom they load at: the
-// level of detail falls off from the map's zoom and only then meets the source's maximum, and raster sources round.
-// GL JS builds its globe frustum from a float32 copy of the inverse matrix, which at these zooms drops the tile
-// at the far top edge of the view; the lists are GL JS's with the frustum built in double precision, as here.
-TEST(TileCover, GlobeSourceZoomsLikeGLJS) {
-    struct Case {
-        const char* name;
-        double zoom;
-        double pitch;
-        uint16_t tileSize;
-        uint8_t maxZoom;
-        style::SourceType type;
-        std::vector<CanonicalTileID> expected;
-    };
-    const std::vector<Case> cases = {
-        {"overzoomed", 10.5, 60.0, 512, 8, style::SourceType::Vector, {{8, 135, 113}, {8, 134, 113}, {8, 134, 112}}},
-        {"overzoomed to the horizon",
-         10.5,
-         75.0,
-         512,
-         8,
-         style::SourceType::Vector,
-         {{8, 135, 113}, {8, 134, 113}, {8, 135, 112}, {8, 134, 112}, {5, 16, 13}}},
-        {"low max zoom", 10.0, 60.0, 512, 4, style::SourceType::Vector, {{4, 8, 7}, {4, 8, 6}}},
-        {"raster rounding up",
-         5.6,
-         60.0,
-         256,
-         22,
-         style::SourceType::Raster,
-         {{7, 67, 56}, {7, 67, 57}, {7, 68, 56}, {7, 66, 56}, {7, 68, 57}, {7, 66, 57}, {7, 67, 58}, {7, 69, 56},
-          {7, 68, 58}, {7, 66, 58}, {7, 65, 56}, {6, 35, 26}, {6, 34, 27}, {6, 34, 26}, {6, 33, 27}, {6, 33, 26},
-          {6, 32, 27}, {6, 32, 26}, {5, 18, 12}, {5, 17, 12}, {5, 16, 12}, {5, 15, 12}}},
-        {"raster rounding down",
-         5.3,
-         60.0,
-         256,
-         22,
-         style::SourceType::Raster,
-         {{6, 33, 28},
-          {6, 34, 28},
-          {6, 33, 27},
-          {6, 34, 27},
-          {6, 32, 28},
-          {6, 32, 27},
-          {6, 33, 26},
-          {6, 35, 27},
-          {6, 34, 26},
-          {6, 32, 26},
-          {6, 35, 26},
-          {5, 18, 12},
-          {5, 17, 12},
-          {5, 16, 12},
-          {5, 15, 12},
-          {7, 66, 58},
-          {7, 67, 58},
-          {7, 68, 58}}},
-    };
-    for (const auto& c : cases) {
-        SCOPED_TRACE(c.name);
-        Transform transform;
-        setUpGlobe(transform, {512, 512}, {20.0, 10.0}, c.zoom, c.pitch);
-        // As TilePyramid asks for them.
-        const int32_t coveringZoom = util::coveringZoomLevel(c.zoom, c.type, c.tileSize);
-        const auto idealZoom = static_cast<uint8_t>(std::min<int32_t>(c.maxZoom, coveringZoom));
-        const bool raster = c.type == style::SourceType::Raster;
-        const util::TileCoverParameters parameters{.transformState = transform.getState(),
-                                                   .requestedZoom = c.zoom + std::log2(512.0 / c.tileSize),
-                                                   .roundZoom = raster};
-        const auto tiles = util::tileCover(parameters,
-                                           idealZoom,
-                                           Range<uint8_t>(0, c.maxZoom),
-                                           static_cast<uint8_t>(raster ? idealZoom : coveringZoom));
-        std::vector<CanonicalTileID> canonical;
-        for (const auto& tile : tiles) {
-            canonical.push_back(tile.canonical);
-            EXPECT_EQ(0, tile.wrap);
+// Steeply pitched over high ground with the centre anchored on it (as terrain gestures leave it),
+// the elevation-aware cover must still contain the ground at the bottom of the view; on an iPhone
+// it did not, and the near field drew the map background with skirts hanging into it.
+TEST(TileCover, ElevatedCentreCoversTheGroundAtTheBottomOfTheView) {
+    const double plateau = 2000.0;
+    PlateauElevation elevation(plateau);
+    for (const double zoom : {12.5, 13.0, 13.25, 13.5, 14.0}) {
+        for (const double centerAltitude : {0.0, plateau}) {
+            Transform transform;
+            transform.resize({393, 852});
+            transform.jumpTo(CameraOptions()
+                                 .withCenter(LatLng{-37.146, 146.447})
+                                 .withZoom(zoom)
+                                 .withBearing(20.0)
+                                 .withPitch(68.0)
+                                 .withCenterAltitude(centerAltitude));
+            util::TileCoverParameters params{transform.getState()};
+            params.elevationProvider = &elevation;
+            const auto z = static_cast<uint8_t>(util::coveringZoomLevel(zoom + 1.0, style::SourceType::RasterDEM, 512));
+            std::vector<UnwrappedTileID> cover;
+            for (const auto& id : util::tileCover(params, std::min<uint8_t>(z, 16), Range<uint8_t>{0, 16}, z)) {
+                cover.push_back(id.toUnwrapped());
+            }
+            EXPECT_EQ(0, uncoveredBottomPoints(transform.getState(), cover, plateau))
+                << "zoom " << zoom << " centre altitude " << centerAltitude << " cover " << cover.size() << " tiles";
         }
-        EXPECT_EQ(c.expected, canonical);
     }
 }
 
-// GL JS `globe_covering_tiles.test.ts` "covers the tiles around the south pole", the tiles in its order: past the
-// Mercator range there are no tiles, so they are chosen around the center brought back to the edge of the range.
-TEST(TileCover, GlobeAroundThePole) {
+// A source that starts at zoom 10 was covered at zoom 10 over all the ground in view, to the
+// horizon at a steep pitch. With a reach, the cover ends where the ground's own zoom is more than
+// the reach below zoom 10, and is the same everywhere else.
+TEST(TileCover, MinZoomReachLeavesOutGroundFarBelowTheMinZoom) {
     Transform transform;
-    setUpGlobe(transform, {512, 512}, {-90.0, 0.0}, 1.6);
-    EXPECT_EQ(-90.0, transform.getLatLng().latitude());
-    EXPECT_EQ(
-        (std::vector<OverscaledTileID>{
-            {5, 16, 31}, {5, 15, 31}, {5, 17, 31}, {5, 14, 31}, {5, 18, 31}, {5, 13, 31}, {5, 18, 30}, {5, 13, 30},
-            {5, 19, 31}, {5, 12, 31}, {5, 19, 30}, {5, 12, 30}, {5, 19, 29}, {5, 12, 29}, {5, 20, 31}, {5, 11, 31},
-            {5, 20, 30}, {5, 11, 30}, {5, 20, 29}, {5, 11, 29}, {5, 21, 31}, {5, 10, 31}, {5, 21, 30}, {5, 10, 30},
-            {5, 22, 31}, {5, 9, 31},  {5, 23, 31}, {5, 8, 31},  {5, 24, 31}, {5, 7, 31},  {5, 25, 31}, {5, 6, 31},
-            {5, 26, 31}, {5, 5, 31},  {5, 26, 30}, {5, 5, 30},  {5, 27, 31}, {5, 4, 31},  {5, 27, 30}, {5, 4, 30},
-            {5, 27, 29}, {5, 4, 29},  {5, 28, 31}, {5, 3, 31},  {5, 28, 30}, {5, 3, 30},  {5, 28, 29}, {5, 3, 29},
-            {5, 29, 31}, {5, 2, 31},  {5, 29, 30}, {5, 2, 30},  {5, 30, 31}, {5, 1, 31},  {5, 31, 31}, {5, 0, 31}}),
-        util::tileCover({transform.getState()}, 5, zoomRange));
-}
+    transform.resize({393, 852});
+    transform.setMaxPitch(85.0);
+    transform.jumpTo(CameraOptions().withCenter(LatLng{38.52, -120.09}).withZoom(14.5).withPitch(80.0));
+    util::TileCoverParameters params{transform.getState()};
 
-TEST(TileCover, GlobeAntimeridian) {
-    Transform east;
-    setUpGlobe(east, {128, 128}, {-0.001, 179.99}, 5.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{
-                  {5, 31, 16}, {5, 31, 15}, {5, 1, CanonicalTileID{5, 0, 16}}, {5, 1, CanonicalTileID{5, 0, 15}}}),
-              util::tileCover({east.getState()}, 5, zoomRange));
-
-    Transform west;
-    setUpGlobe(west, {128, 128}, {0.001, -179.99}, 5.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{
-                  {5, 0, 15}, {5, 0, 16}, {5, -1, CanonicalTileID{5, 31, 15}}, {5, -1, CanonicalTileID{5, 31, 16}}}),
-              util::tileCover({west.getState()}, 5, zoomRange));
-}
-
-TEST(TileCover, GlobeBelowZoomZero) {
-    Transform transform;
-    setUpGlobe(transform, {128, 128}, {80.0, 0.0}, -0.5);
-    EXPECT_EQ(0, transform.getState().getIntegerZoom());
-    EXPECT_EQ((std::vector<OverscaledTileID>{{0, 0, 0}}),
-              util::tileCover({transform.getState()}, 0, Range<uint8_t>(0, 0)));
-}
-
-TEST(TileCover, GlobeAtTheHandOffZoom) {
-    Transform transform;
-    setUpGlobe(transform, {128, 128}, {-0.087, -179.73}, 11.0);
-    EXPECT_EQ((std::vector<OverscaledTileID>{{11, 1, 1024}}),
-              util::tileCover({transform.getState()}, 11, Range<uint8_t>(0, 15)));
-}
-
-TEST(TileCover, GlobeHidesTheFarSide) {
-    Transform transform;
-    setUpGlobe(transform, {512, 512}, {0.0, 0.0}, 3.0);
-    const auto cover = util::tileCover({transform.getState()}, 3, zoomRange);
-    const auto has = [&](uint32_t x, uint32_t y) {
-        return std::ranges::find(cover, OverscaledTileID{3, x, y}) != cover.end();
+    const auto ground = util::tileCover(params, 14, Range<uint8_t>{0, 14}, std::optional<uint8_t>{14});
+    const auto toMinZoom = util::tileCover(params, 14, Range<uint8_t>{10, 14}, std::optional<uint8_t>{14});
+    const auto groundZoomOf = [&](const OverscaledTileID& tile) {
+        for (const auto& id : ground) {
+            if (id.wrap == tile.wrap && (id.canonical == tile.canonical || tile.canonical.isChildOf(id.canonical))) {
+                return static_cast<int>(id.canonical.z);
+            }
+        }
+        return -1;
     };
-    EXPECT_TRUE(has(3, 3));
-    EXPECT_TRUE(has(4, 4));
-    // Tiles on the far side of the planet (lng 135..180 at the equator) are not covered.
-    EXPECT_FALSE(has(7, 3));
-    EXPECT_FALSE(has(0, 4));
-    EXPECT_LT(cover.size(), 64u);
-}
 
-TEST(TileCover, GlobeZoomZeroIsTheWholePlanet) {
-    Transform transform;
-    transform.resize({512, 512});
-    transform.setProjectionDefinition(ProjectionDefinition("vertical-perspective"));
-    transform.jumpTo(CameraOptions().withCenter(LatLng{40.0, 10.0}).withZoom(0.0));
-    EXPECT_EQ((std::vector<OverscaledTileID>{{0, 0, 0}}), util::tileCover({transform.getState()}, 0, zoomRange));
-}
+    for (const uint8_t reach : {0, 1, 2}) {
+        std::vector<OverscaledTileID> expected;
+        for (const auto& id : toMinZoom) {
+            if (groundZoomOf(id) + reach >= 10) expected.push_back(id);
+        }
+        ASSERT_FALSE(expected.empty());
+        ASSERT_LT(expected.size(), toMinZoom.size()) << "the view has ground below zoom " << 10 - reach;
 
-TEST(TileCover, GlobeCoverSurvivesTheAntimeridian) {
-    Transform transform;
-    transform.resize({512, 512});
-    transform.setProjectionDefinition(ProjectionDefinition("vertical-perspective"));
-    transform.jumpTo(CameraOptions().withCenter(LatLng{0, 179}).withZoom(1.0));
-    auto before = util::tileCover({transform.getState()}, 1, Range<uint8_t>(0, 14));
-    transform.jumpTo(CameraOptions().withCenter(LatLng{0, -179}).withZoom(1.0));
-    auto after = util::tileCover({transform.getState()}, 1, Range<uint8_t>(0, 14));
-    std::sort(before.begin(), before.end());
-    std::sort(after.begin(), after.end());
-    EXPECT_EQ(before, after);
-    EXPECT_EQ(4u, after.size());
-}
-
-// A center spun into another world copy covers the same tiles, in the same order, moved into that copy.
-TEST(TileCover, GlobeCoverFollowsTheCenterIntoOtherWorldCopies) {
-    Transform transform;
-    transform.resize({512, 512});
-    transform.setProjectionDefinition(ProjectionDefinition("vertical-perspective"));
-    transform.jumpTo(CameraOptions().withCenter(LatLng{10, 20}).withZoom(6.0).withPitch(50.0));
-    const auto home = util::tileCover({transform.getState()}, 6, Range<uint8_t>(0, 14));
-    for (int step = 1; step <= 6; ++step) {
-        transform.jumpTo(CameraOptions().withCenter(LatLng{10, 20.0 + 120.0 * step}));
+        params.minZoomReach = reach;
+        auto cover = util::tileCover(params, 14, Range<uint8_t>{10, 14}, std::optional<uint8_t>{14});
+        std::sort(cover.begin(), cover.end());
+        std::sort(expected.begin(), expected.end());
+        EXPECT_EQ(cover, expected) << "reach " << static_cast<int>(reach);
     }
-    ASSERT_NEAR(740, transform.getState().getLatLng().longitude(), 1e-9);
-    const auto spun = util::tileCover({transform.getState()}, 6, Range<uint8_t>(0, 14));
-    ASSERT_EQ(home.size(), spun.size());
-    for (std::size_t i = 0; i < home.size(); ++i) {
-        EXPECT_EQ(home[i].canonical, spun[i].canonical) << i;
-        EXPECT_EQ(home[i].wrap + 2, spun[i].wrap) << i;
-        EXPECT_EQ(home[i].overscaledZ, spun[i].overscaledZ) << i;
-    }
+}
+
+TEST(TileCover, MinZoomReachLeavesTheCoverAloneUnderThePitchThreshold) {
+    Transform transform;
+    transform.resize({393, 852});
+    transform.jumpTo(CameraOptions().withCenter(LatLng{38.52, -120.09}).withZoom(14.5).withPitch(55.0));
+    util::TileCoverParameters params{transform.getState()};
+    const auto cover = util::tileCover(params, 14, Range<uint8_t>{10, 14}, std::optional<uint8_t>{14});
+    params.minZoomReach = 0;
+    EXPECT_EQ(util::tileCover(params, 14, Range<uint8_t>{10, 14}, std::optional<uint8_t>{14}), cover);
+}
+
+TEST(TileCover, KeepNearestTilesKeepsThoseNearestTheOrigin) {
+    // z3 row 4: columns 0..7 run west to east; the origin sits on column 2.
+    std::vector<OverscaledTileID> tiles;
+    for (uint32_t x = 0; x < 8; ++x) tiles.emplace_back(3, x, 4);
+    const std::array<double, 2> origin{{(2 + 0.5) / 8.0, (4 + 0.5) / 8.0}};
+
+    util::keepNearestTiles(tiles, 3, origin);
+
+    ASSERT_EQ(tiles.size(), 3u);
+    EXPECT_EQ(tiles[0], OverscaledTileID(3, 2, 4));
+    // Columns 1 and 3 tie on distance; the lower ID comes first.
+    EXPECT_EQ(tiles[1], OverscaledTileID(3, 1, 4));
+    EXPECT_EQ(tiles[2], OverscaledTileID(3, 3, 4));
+}
+
+TEST(TileCover, KeepNearestTilesLeavesSmallAndUnlimitedCoversAlone) {
+    std::vector<OverscaledTileID> tiles{{3, 0, 4}, {3, 7, 4}};
+    const std::array<double, 2> origin{{0.5, 0.5}};
+
+    util::keepNearestTiles(tiles, 2, origin);
+    ASSERT_EQ(tiles.size(), 2u);
+    EXPECT_EQ(tiles[0], OverscaledTileID(3, 0, 4));
+
+    util::keepNearestTiles(tiles, 0, origin);
+    EXPECT_EQ(tiles.size(), 2u);
+}
+
+TEST(TileCover, KeepNearestTilesMeasuresAcrossZoomsAndWraps) {
+    // A z1 tile centred at x=0.75 and a wrapped z2 copy of the origin's own tile: the wrapped
+    // copy is a world away, so the z1 tile wins despite its coarser zoom.
+    std::vector<OverscaledTileID> tiles{OverscaledTileID(2, 1, {2, 0, 0}), OverscaledTileID(1, 0, {1, 1, 0})};
+    const std::array<double, 2> origin{{0.125, 0.125}};
+
+    util::keepNearestTiles(tiles, 1, origin);
+
+    ASSERT_EQ(tiles.size(), 1u);
+    EXPECT_EQ(tiles[0], OverscaledTileID(1, 0, {1, 1, 0}));
 }

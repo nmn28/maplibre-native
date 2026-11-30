@@ -150,8 +150,13 @@ std::unique_ptr<RenderItem> RenderImageSource::createRenderItem() {
 void RenderImageSource::prepare(const SourcePrepareParameters&) {
     MLN_TRACE_FUNC();
     assert(!renderData);
-    renderData = std::make_unique<ImageSourceRenderData>(
-        bucket, isLoaded() ? tileIds : std::vector<UnwrappedTileID>{}, baseImpl->id);
+    if (!isLoaded()) {
+        renderData = std::make_unique<ImageSourceRenderData>(
+            bucket, std::vector<UnwrappedTileID>{}, std::vector<UnwrappedTileID>{}, baseImpl->id);
+        return;
+    }
+
+    renderData = std::make_unique<ImageSourceRenderData>(bucket, tileIds, cover, baseImpl->id);
 }
 
 std::unordered_map<std::string, std::vector<Feature>> RenderImageSource::queryRenderedFeatures(
@@ -229,6 +234,7 @@ void RenderImageSource::update(Immutable<style::Source::Impl> baseImpl_,
         enabled = false;
         return;
     }
+    cover = tileCover;
     tileIds.push_back(tileCover[0]);
 
     bool hasVisibleTile = false;

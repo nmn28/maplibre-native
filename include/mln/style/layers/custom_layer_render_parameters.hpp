@@ -44,6 +44,9 @@ struct CustomLayerRenderParameters {
     /// The plane behind which sphere positions are on the far side of the globe: `dot(position, xyz) + w < 0`.
     std::array<double, 4> globeClippingPlane;
 
+    /// The 3D terrain's exaggeration, or 0 when terrain is off.
+    double terrainExaggeration = 0;
+
     CustomLayerRenderParameters(const PaintParameters&);
 };
 

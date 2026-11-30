@@ -27,6 +27,8 @@
 #include <mln/shaders/vulkan/raster.hpp>
 #include <mln/shaders/vulkan/sky.hpp>
 #include <mln/shaders/vulkan/symbol.hpp>
+#include <mln/shaders/vulkan/terrain.hpp>
+#include <mln/shaders/vulkan/terrain_depth.hpp>
 #include <mln/shaders/vulkan/widevector.hpp>
 
 #include <cassert>
@@ -727,6 +729,8 @@ void RendererBackend::initShaders(gfx::ShaderRegistry& shaders, const ProgramPar
                   shaders::BuiltIn::SymbolIconShader,
                   shaders::BuiltIn::SymbolSDFShader,
                   shaders::BuiltIn::SymbolTextAndIconShader,
+                  shaders::BuiltIn::TerrainShader,
+                  shaders::BuiltIn::TerrainDepthShader,
                   shaders::BuiltIn::WideVectorShader>(shaders, programParameters);
     if constexpr (util::GLOBE_ENABLED) {
         registerTypes<shaders::BuiltIn::GlobeDepthShader>(shaders, programParameters);

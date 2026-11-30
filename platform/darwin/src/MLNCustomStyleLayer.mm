@@ -24,6 +24,9 @@ class MLNCustomLayerHost;
 @property (nonatomic, readonly) mln::style::CustomLayer *rawLayer;
 @property (nonatomic, readonly, nullable) MLNMapView *mapView;
 @property (nonatomic, weak, readwrite) MLNStyle *style;
+#if MLN_RENDER_BACKEND_METAL
+@property (nonatomic, weak, readwrite, nullable) id<MTLTexture> terrainDepthTexture;
+#endif
 @end
 
 @implementation MLNCustomStyleLayer
@@ -100,7 +103,8 @@ MLNStyleLayerDrawingContext MLNStyleLayerDrawingContextMake(
           .globe = parameters.globe,
           .projectionTransition = parameters.projectionTransition,
           .globeProjectionMatrix = MLNMatrix4Make(parameters.globeProjectionMatrix),
-          .globeClippingPlane = {plane[0], plane[1], plane[2], plane[3]}};
+          .globeClippingPlane = {plane[0], plane[1], plane[2], plane[3]},
+          .terrainExaggeration = parameters.terrainExaggeration};
 }
 }  // namespace
 
@@ -159,6 +163,10 @@ public:
         static_cast<const mln::style::mtl::CustomLayerRenderParameters &>(parameters).encoder.get();
     id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)ptr;
     layer.renderEncoder = encoder;
+    MTL::Texture *depthPtr =
+        static_cast<const mln::style::mtl::CustomLayerRenderParameters &>(parameters)
+            .terrainDepthTexture;
+    layer.terrainDepthTexture = (__bridge id<MTLTexture>)depthPtr;
 #endif
 
     const MLNStyleLayerDrawingContext drawingContext = MLNStyleLayerDrawingContextMake(parameters);

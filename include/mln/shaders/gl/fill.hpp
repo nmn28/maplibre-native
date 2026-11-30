@@ -8,7 +8,20 @@ namespace shaders {
 template <>
 struct ShaderSource<BuiltIn::FillShader, gfx::Backend::Type::OpenGL> {
     static constexpr const char* name = "FillShader";
-    static constexpr const char* vertex = R"(layout (std140) uniform FillDrawableUBO {
+    static constexpr const char* vertex = R"(layout (std140) uniform GlobalPaintParamsUBO {
+    highp vec2 u_pattern_atlas_texsize;
+    highp vec2 u_units_to_pixels;
+    highp vec2 u_world_size;
+    highp float u_camera_to_center_distance;
+    highp float u_symbol_fade_change;
+    highp float u_aspect_ratio;
+    highp float u_pixel_ratio;
+    highp float u_map_zoom;
+    lowp float global_pad1;
+    highp vec4 u_drape_tile;
+};
+
+layout (std140) uniform FillDrawableUBO {
     highp mat4 u_matrix;
     // Interpolations
     highp float u_color_t;
@@ -53,7 +66,11 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 lowp float opacity = u_opacity;
 #endif
 
-    gl_Position = projectTile(a_pos, a_pos);
+    if (u_drape_tile.w != 0.0) {
+        gl_Position = apply_drape_transform(u_matrix * vec4(a_pos, 0.0, 1.0), u_matrix, u_drape_tile);
+    } else {
+        gl_Position = projectTile(a_pos, a_pos);
+    }
 }
 )";
     static constexpr const char* fragment = R"(layout (std140) uniform FillEvaluatedPropsUBO {

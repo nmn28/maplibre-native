@@ -12,6 +12,7 @@
 namespace mln {
 
 class SymbolBucket;
+class RenderTerrain;
 class SymbolInstance;
 using SymbolInstanceReferences = std::vector<std::reference_wrapper<const SymbolInstance>>;
 class UpdateParameters;
@@ -122,7 +123,14 @@ public:
 
     virtual ~Placement();
     virtual void placeLayers(const RenderLayerReferences&);
-    void updateLayerBuckets(const RenderLayer&, const TransformState&, bool updateOpacities) const;
+    /// 3D terrain for this placement round (or null): collision boxes are then projected
+    /// at the terrain elevation, where the elevated symbols render. Set before placeLayers.
+    void setTerrain(const RenderTerrain* terrain) { placementTerrain = terrain; }
+    /// `terrain` (optional) lifts CPU-projected line labels onto draped 3D terrain.
+    void updateLayerBuckets(const RenderLayer&,
+                            const TransformState&,
+                            bool updateOpacities,
+                            const RenderTerrain* terrain = nullptr) const;
     /// Lays out the positions of a layer drawn from buckets other layers place, after `updateLayerBuckets`.
     void updateFollowerBuckets(const RenderLayer&, const TransformState&) const;
     virtual float symbolFadeChange(TimePoint now) const;
@@ -167,8 +175,8 @@ protected:
                                           Point<float> /*shift*/,
                                           std::vector<style::TextVariableAnchorType>&,
                                           const mat4& /*posMatrix*/,
-                                          float /*textPixelRatio*/
-    ) {
+                                          float /*textPixelRatio*/,
+                                          const SymbolElevationFn* /*getElevation*/) {
         return true;
     }
 
@@ -177,7 +185,8 @@ protected:
     bool updateBucketDynamicAttributeData(SymbolBucket&,
                                           const TransformState&,
                                           const BucketPlacementData&,
-                                          const std::string* layerID = nullptr) const;
+                                          const std::string* layerID = nullptr,
+                                          const RenderTerrain* terrain = nullptr) const;
     void updateBucketOpacities(SymbolBucket&, const TransformState&, std::set<uint32_t>&) const;
     void markUsedJustification(SymbolBucket&,
                                style::TextVariableAnchorType,
@@ -188,6 +197,7 @@ protected:
     bool isTiltedView() const;
 
     std::shared_ptr<const UpdateParameters> updateParameters;
+    const RenderTerrain* placementTerrain = nullptr;
     CollisionIndex collisionIndex;
 
     style::TransitionOptions transitionOptions;

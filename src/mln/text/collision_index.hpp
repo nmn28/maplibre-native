@@ -6,10 +6,17 @@
 #include <mln/util/grid_index.hpp>
 #include <mln/map/tile_projector.hpp>
 #include <mln/map/transform_state.hpp>
+#include <mln/util/geometry.hpp>
+
+#include <functional>
 
 #include <array>
 
 namespace mln {
+
+/// Same alias as in layout/symbol_projection.hpp (not included here: its `project`
+/// overloads would hide unrelated `project` calls in translation units using this header).
+using SymbolElevationFn = std::function<float(const Point<float>&)>;
 
 class PlacedSymbol;
 class LabelPlaneProjector;
@@ -43,7 +50,8 @@ public:
                                         Point<float> shift,
                                         const mat4& posMatrix,
                                         float textPixelRatio,
-                                        const CollisionBoundaries& tileEdges) const;
+                                        const CollisionBoundaries& tileEdges,
+                                        const SymbolElevationFn* getElevation = nullptr) const;
     /// `shift` is a variable anchor's offset, unset when there is none.
     PlacedFeatureResult placeFeature(
         const CollisionFeature& feature,
@@ -61,8 +69,10 @@ public:
         bool collisionDebug,
         const std::optional<CollisionBoundaries>& avoidEdges,
         const std::optional<std::function<bool(const RefIndexedSubfeature&)>>& collisionGroupPredicate,
-        std::vector<ProjectedCollisionBox>& /*out*/
-    );
+        std::vector<ProjectedCollisionBox>& /*out*/,
+        /// On 3D terrain: tile-local point -> exaggerated metres, so the boxes are
+        /// projected where the elevated symbol actually renders (gl-js getElevation)
+        const SymbolElevationFn* getElevation = nullptr);
 
     void insertFeature(const CollisionFeature& feature,
                        const std::vector<ProjectedCollisionBox>&,
@@ -98,8 +108,8 @@ private:
         bool collisionDebug,
         const std::optional<CollisionBoundaries>& avoidEdges,
         const std::optional<std::function<bool(const RefIndexedSubfeature&)>>& collisionGroupPredicate,
-        std::vector<ProjectedCollisionBox>& /*out*/
-    );
+        std::vector<ProjectedCollisionBox>& /*out*/,
+        const SymbolElevationFn* getElevation);
 
     float approximateTileDistance(const TileDistance& tileDistance,
                                   float lastSegmentAngle,
@@ -115,9 +125,18 @@ private:
     };
 
     ProjectedAnchor toViewport(const ProjectedTilePoint&) const;
-    ProjectedAnchor projectAndGetPerspectiveRatio(const TileProjector&, const Point<float>& point) const;
+    ProjectedAnchor projectAndGetPerspectiveRatio(const TileProjector&, const Point<float>& point, double elevation = 0.0) const;
+    std::pair<float, float> projectAnchor(const mat4& posMatrix,
+                                          const Point<float>& point,
+                                          const SymbolElevationFn* getElevation) const;
+    std::pair<Point<float>, float> projectAndGetPerspectiveRatio(const mat4& posMatrix,
+                                                                 const Point<float>& point,
+                                                                 const SymbolElevationFn* getElevation) const;
     Point<float> projectPoint(const mat4& posMatrix, const Point<float>& point) const;
-    Point<float> projectPoint(const TileProjector&, const Point<float>& point) const;
+    Point<float> projectPoint(const TileProjector&, const Point<float>& point, const SymbolElevationFn* getElevation = nullptr) const;
+    Point<float> projectPoint(const mat4& posMatrix,
+                              const Point<float>& point,
+                              const SymbolElevationFn* getElevation) const;
     CollisionBoundaries getProjectedCollisionBoundaries(const mat4& posMatrix,
                                                         Point<float> shift,
                                                         float textPixelRatio,
@@ -126,6 +145,11 @@ private:
                                                         Point<float> shift,
                                                         float textPixelRatio,
                                                         const CollisionBox& box) const;
+    CollisionBoundaries getProjectedCollisionBoundaries(const mat4& posMatrix,
+                                                        Point<float> shift,
+                                                        float textPixelRatio,
+                                                        const CollisionBox& box,
+                                                        const SymbolElevationFn* getElevation) const;
 
     struct ProjectedBox {
         CollisionBoundaries boundaries;

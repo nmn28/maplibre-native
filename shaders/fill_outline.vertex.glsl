@@ -8,6 +8,7 @@ layout (std140) uniform GlobalPaintParamsUBO {
     highp float u_pixel_ratio;
     highp float u_map_zoom;
     lowp float global_pad1;
+    highp vec4 u_drape_tile;
 };
 
 layout (std140) uniform FillOutlineDrawableUBO {
@@ -43,6 +44,10 @@ void main() {
     #pragma mapbox: initialize highp vec4 outline_color
     #pragma mapbox: initialize lowp float opacity
 
-    gl_Position = projectTile(a_pos, a_pos);
+    if (u_drape_tile.w != 0.0) {
+        gl_Position = apply_drape_transform(u_matrix * vec4(a_pos, 0.0, 1.0), u_matrix, u_drape_tile);
+    } else {
+        gl_Position = projectTile(a_pos, a_pos);
+    }
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }

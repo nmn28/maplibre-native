@@ -93,11 +93,9 @@ layout (std140) uniform ProjectionUBO {
 #define GLOBE_RADIUS 6371008.8
 #define GLOBE_PI 3.1415926535897932384626433832795
 
-// Tile position (0..EXTENT) to a point on the unit sphere; the pole sentinels in rawPos map to the poles.
 vec3 projectToSphere(vec2 translatedPos, vec2 rawPos) {
     vec2 mercator_pos = u_projection_tile_mercator_coords.xy + u_projection_tile_mercator_coords.zw * translatedPos;
     float spherical_x = mercator_pos.x * GLOBE_PI * 2.0 + GLOBE_PI;
-    // sin/cos of the latitude from the Mercator Y via the tangent half-angle identities: no atan, and float32 precision survives near the equator.
     float t = exp(GLOBE_PI - (mercator_pos.y * GLOBE_PI * 2.0));
     float t2 = t * t;
     float denom = t2 + 1.0;
@@ -122,7 +120,6 @@ vec3 globeRotateVector(vec3 vec, vec2 angles) {
     return normalize(vec + axisRight * t.x + axisUp * t.y);
 }
 
-// cos(latitude) at a tile Y, from the same exp() form as projectToSphere.
 float circumferenceRatioAtTileY(float tileY) {
     float mercator_pos_y = u_projection_tile_mercator_coords.y + u_projection_tile_mercator_coords.w * tileY;
     float t = exp(GLOBE_PI - (mercator_pos_y * GLOBE_PI * 2.0));
@@ -144,7 +141,6 @@ float globeComputeClippingZ(vec3 spherePos) {
 vec4 interpolateProjection(vec2 posInTile, vec3 spherePos, float elevation) {
     vec3 elevatedPos = spherePos * (1.0 + elevation / GLOBE_RADIUS);
     vec4 globePosition = u_projection_matrix * vec4(elevatedPos, 1.0);
-    // Layers on the globe draw in order without a depth test, so Z only has to clip the far side of the globe.
     globePosition.z = globeComputeClippingZ(elevatedPos) * globePosition.w;
 
     if (u_projection_transition > 0.999) {
@@ -164,7 +160,6 @@ vec4 interpolateProjection(vec2 posInTile, vec3 spherePos, float elevation) {
     return result;
 }
 
-// Keeps the matrix Z, for geometry that needs the depth buffer.
 vec4 interpolateProjectionFor3D(vec2 posInTile, vec3 spherePos, float elevation) {
     vec3 elevatedPos = spherePos * (1.0 + elevation / GLOBE_RADIUS);
     vec4 globePosition = u_projection_matrix * vec4(elevatedPos, 1.0);
@@ -179,13 +174,10 @@ vec4 projectTile(vec2 pos) {
     return interpolateProjection(pos, projectToSphere(pos + u_projection_translate, vec2(0.0, 0.0)), 0.0);
 }
 
-// The zoom 0 tile's buffer wraps around the planet onto the tile itself, so the line shaders discard the fragments
-// beyond its X extent; every other tile (a mercator width below the whole world's) hands on a value inside it.
 float antimeridianClipX(vec2 posInTile) {
     return u_projection_tile_mercator_coords.z * 8192.0 >= 1.0 ? posInTile.x : 0.0;
 }
 
-// The variant for geometry that can carry pole vertices; rawPos is the untranslated position.
 vec4 projectTile(vec2 pos, vec2 rawPos) {
     return interpolateProjection(pos, projectToSphere(pos + u_projection_translate, rawPos), 0.0);
 }
@@ -204,7 +196,6 @@ vec4 projectTile(vec2 pos) {
     return u_projection_matrix * vec4(pos, 0.0, 1.0);
 }
 
-// Pole vertices only exist on the globe; put them behind the near plane so their triangles are clipped.
 vec4 projectTile(vec2 pos, vec2 rawPos) {
     vec4 result = u_projection_matrix * vec4(pos, 0.0, 1.0);
     if (rawPos.y < GLOBE_POLE_NORTH_Y || rawPos.y > GLOBE_POLE_SOUTH_Y) {
@@ -226,3 +217,93 @@ float projectLineThickness(float tileY) {
 }
 
 #endif
+
+// Terrain DEM elevation functions
+float dem_texel(sampler2D dem, ivec2 texel, vec4 dem_unpack) {
+    vec4 data = floor(texelFetch(dem, texel, 0) * 255.0 + 0.5);
+    data.a = -1.0;
+    return dot(data, dem_unpack);
+}
+
+float get_elevation(vec2 pos, sampler2D dem, vec4 dem_coords, vec4 dem_unpack,
+                    float dem_dim, float dem_exaggeration, float dem_enabled) {
+    if (dem_enabled == 0.0) {
+        return 0.0;
+    }
+    vec2 coord = (pos * dem_coords.x + dem_coords.yz) * dem_dim + 1.5;
+    vec2 f = fract(coord);
+    ivec2 c = ivec2(floor(coord));
+    ivec2 hi = textureSize(dem, 0) - 1;
+    float tl = dem_texel(dem, clamp(c, ivec2(0), hi), dem_unpack);
+    float tr = dem_texel(dem, clamp(c + ivec2(1, 0), ivec2(0), hi), dem_unpack);
+    float bl = dem_texel(dem, clamp(c + ivec2(0, 1), ivec2(0), hi), dem_unpack);
+    float br = dem_texel(dem, clamp(c + ivec2(1, 1), ivec2(0), hi), dem_unpack);
+    float elevation = mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
+    return elevation * dem_exaggeration;
+}
+
+float get_elevation_array(vec2 pos, highp sampler2DArray dem, float layer, vec4 dem_coords,
+                          vec4 dem_unpack, float dem_dim, float dem_exaggeration) {
+    vec2 coord = (pos * dem_coords.x + dem_coords.yz) * dem_dim + 1.5;
+    vec2 f = fract(coord);
+    ivec2 c = ivec2(floor(coord));
+    ivec2 hi = textureSize(dem, 0).xy - 1;
+    int l = int(layer);
+    vec4 tl = floor(texelFetch(dem, ivec3(clamp(c, ivec2(0), hi), l), 0) * 255.0 + 0.5);
+    tl.a = -1.0;
+    vec4 tr = floor(texelFetch(dem, ivec3(clamp(c + ivec2(1, 0), ivec2(0), hi), l), 0) * 255.0 + 0.5);
+    tr.a = -1.0;
+    vec4 bl = floor(texelFetch(dem, ivec3(clamp(c + ivec2(0, 1), ivec2(0), hi), l), 0) * 255.0 + 0.5);
+    bl.a = -1.0;
+    vec4 br = floor(texelFetch(dem, ivec3(clamp(c + ivec2(1, 1), ivec2(0), hi), l), 0) * 255.0 + 0.5);
+    br.a = -1.0;
+    float elevation = mix(mix(dot(tl, dem_unpack), dot(tr, dem_unpack), f.x),
+                          mix(dot(bl, dem_unpack), dot(br, dem_unpack), f.x),
+                          f.y);
+    return elevation * dem_exaggeration;
+}
+
+// Terrain drape transform
+vec4 apply_drape_transform(vec4 clip, mat4 matrix, vec4 target_tile) {
+    if (target_tile.w == 0.0) {
+        return clip;
+    }
+    vec3 tile = vec3(matrix[2][0], matrix[2][1], matrix[2][2]);
+    float k = target_tile.x - tile.x;
+    float scale = exp2(k);
+    vec2 offset;
+    if (k >= 0.0) {
+        offset = tile.yz * scale - target_tile.yz;
+    } else {
+        offset = (tile.yz - target_tile.yz * exp2(-k)) * scale;
+    }
+    clip.x = clip.x * scale + (scale - 1.0 + 2.0 * offset.x);
+    clip.y = clip.y * scale + (1.0 - scale - 2.0 * offset.y);
+    return clip;
+}
+
+// Terrain depth and visibility
+float unpack_depth(vec4 rgba_depth) {
+    const highp vec4 weights = vec4(1.0 / 256.0, 1.0 / 65536.0, 1.0 / 16777216.0, 1.0 / 4294967296.0);
+    highp vec4 digits = floor(rgba_depth * 255.0 + 0.5);
+    return dot(digits, weights) * 2.0 - 1.0;
+}
+
+highp float depth_opacity(vec3 frag, sampler2D depth_texture, highp float depth_ramp) {
+    highp float bias = 0.05 / depth_ramp;
+    highp float d = unpack_depth(texture(depth_texture, frag.xy * 0.5 + 0.5)) + bias - frag.z;
+    return 1.0 - max(0.0, min(1.0, -d * depth_ramp));
+}
+
+float calculate_visibility(vec4 pos, sampler2D depth_texture, float depth_enabled, highp float units_to_pixels_y) {
+    if (depth_enabled == 0.0) {
+        return 1.0;
+    }
+    highp float depth_ramp = 20.0 * abs(units_to_pixels_y);
+    vec3 frag = pos.xyz / pos.w;
+    highp float d = depth_opacity(frag, depth_texture, depth_ramp);
+    if (d > 0.95) {
+        return 1.0;
+    }
+    return (d + depth_opacity(frag + vec3(0.0, 0.01, 0.0), depth_texture, depth_ramp)) / 2.0;
+}

@@ -33,11 +33,29 @@ struct alignas(16) SymbolDrawableUBO {
     /* 264 */ /*bool*/ int is_variable_anchor;
     /* 268 */ float pitched_scale;
     /* 272 */ std::array<float, 2> translation;
-    /* 280 */ float pad1;
-    /* 284 */ float pad2;
-    /* 288 */
+
+    // The distance haze over the terrain (Map::setTerrainHaze), as the terrain layer takes it
+    // (TerrainEvaluatedPropsUBO): a symbol over ground the haze has taken fades with that ground.
+    /* 280 */ float haze_alpha;               // the haze color's alpha; 0 when there is no haze
+    /* 284 */ float pad1;
+    /* 288 */ std::array<float, 2> haze_ramp; // haze = clamp(x - y / view depth, 0, 1)^2
+
+    // 3D terrain elevation; see RenderTerrain::getTerrainData
+    /* 296 */ float dem_dim;
+    /* 300 */ float dem_exaggeration;
+    /* 304 */ float dem_enabled;
+    // Terrain enabled globally: gates occlusion (calculate_visibility) even for
+    // tiles with no DEM data of their own (dem_enabled gates only the elevation).
+    // A distant label whose tile is outside the terrain cover must still hide
+    // behind mountains, as in maplibre-gl-js.
+    /* 308 */ float depth_enabled;
+    /* 312 */ float pad2;
+    /* 316 */ float pad3;
+    /* 320 */ std::array<float, 4> dem_coords; // scale, x offset, y offset into the DEM tile, unused
+    /* 336 */ std::array<float, 4> dem_unpack; // DEM unpack vector for the source's encoding
+    /* 352 */
 };
-static_assert(sizeof(SymbolDrawableUBO) == 18 * 16);
+static_assert(sizeof(SymbolDrawableUBO) == 22 * 16);
 
 struct alignas(16) SymbolTilePropsUBO {
     /*  0 */ /*bool*/ int is_text;

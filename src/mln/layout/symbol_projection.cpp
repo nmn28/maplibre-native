@@ -5,6 +5,8 @@
 #include <mln/renderer/layers/render_symbol_layer.hpp>
 #include <mln/util/math.hpp>
 
+#include <cmath>
+#include <limits>
 #include <numbers>
 
 using namespace std::numbers;
@@ -175,7 +177,7 @@ const ProjectedTilePoint& LineProjectionCache::get(std::size_t index,
     return *cached;
 }
 
-ProjectedTilePoint LabelPlaneProjector::project(const Point<float>& tilePoint) const {
+ProjectedTilePoint LabelPlaneProjector::project(const Point<float>& tilePoint, double elevation) const {
     const Point<float> translated = tilePoint + translation;
     if (pitchWithMap) {
         const auto projected = mln::project(translated, pitchedLabelPlaneMatrix);
@@ -183,7 +185,7 @@ ProjectedTilePoint LabelPlaneProjector::project(const Point<float>& tilePoint) c
                 .signedDistanceFromCamera = projected.second,
                 .occluded = false};
     }
-    ProjectedTilePoint projected = tile.project({translated.x, translated.y});
+    ProjectedTilePoint projected = tile.project({translated.x, translated.y}, elevation);
     projected.point = {(projected.point.x * 0.5 + 0.5) * width, (-projected.point.y * 0.5 + 0.5) * height};
     return projected;
 }
@@ -197,12 +199,12 @@ Point<float> LabelPlaneProjector::toClipSpace(const Point<float>& labelPlanePoin
     return {(labelPlanePoint.x / width) * 2.0f - 1.0f, 1.0f - (labelPlanePoint.y / height) * 2.0f};
 }
 
-ProjectedTilePoint LabelPlaneProjector::toClipSpaceFromTile(const Point<float>& tilePoint) const {
-    return tile.project({tilePoint.x, tilePoint.y});
+ProjectedTilePoint LabelPlaneProjector::toClipSpaceFromTile(const Point<float>& tilePoint, double elevation) const {
+    return tile.project({tilePoint.x, tilePoint.y}, elevation);
 }
 
-PointAndCameraDistance project(const Point<float>& point, const mat4& matrix) {
-    vec4 pos = {{point.x, point.y, 0, 1}};
+PointAndCameraDistance project(const Point<float>& point, const mat4& matrix, const SymbolElevationFn* getElevation) {
+    vec4 pos = {{point.x, point.y, getElevation ? (*getElevation)(point) : 0.0f, 1}};
     matrix::transformMat4(pos, pos, matrix);
     return {{static_cast<float>(pos[0] / pos[3]), static_cast<float>(pos[1] / pos[3])}, static_cast<float>(pos[3])};
 }
@@ -254,26 +256,20 @@ void hideGlyphs(size_t numGlyphs, SymbolBucket::DynamicAttributeVector& dynamicV
     }
 }
 
-enum PlacementResult {
-    OK,
-    NotEnoughRoom,
-    NeedsFlipping,
-    UseVertical
-};
-
-template <typename ProjectFn>
 Point<float> projectTruncatedLineSegment(const Point<float>& previousTilePoint,
                                          const Point<float>& currentTilePoint,
                                          const Point<float>& previousProjectedPoint,
                                          const float minimumLength,
-                                         const ProjectFn& projectPoint) {
+                                         const LabelPlaneProjector& labelPlane) {
     // We are assuming "previousTilePoint" won't project to a point within one
     // unit of the camera plane If it did, that would mean our label extended
     // all the way out from within the viewport to a (very distant) point near
     // the plane of the camera. We wouldn't be able to render the label anyway
     // once it crossed the plane of the camera.
-    const Point<float> projectedUnitVertex = projectPoint(previousTilePoint +
-                                                          util::unit<float>(previousTilePoint - currentTilePoint));
+    const auto projectedUnit = labelPlane.project(previousTilePoint +
+                                                    util::unit<float>(previousTilePoint - currentTilePoint));
+    const Point<float> projectedUnitVertex{static_cast<float>(projectedUnit.point.x),
+                                           static_cast<float>(projectedUnit.point.y)};
     const Point<float> projectedUnitSegment = previousProjectedPoint - projectedUnitVertex;
 
     return previousProjectedPoint + (projectedUnitSegment * (minimumLength / util::mag<float>(projectedUnitSegment)));
@@ -334,10 +330,7 @@ std::optional<PlacedGlyph> placeGlyphAlongLine(const float offsetX,
                                                        : convertPoint<float>(line.at(currentIndex - dir));
             const Point<float> currentTilePoint = convertPoint<float>(line.at(currentIndex));
             current = projectTruncatedLineSegment(
-                previousTilePoint, currentTilePoint, prev, absOffsetX - distanceToPrev + 1, [&](const Point<float>& p) {
-                    const auto projected = labelPlane.project(p);
-                    return Point<float>{static_cast<float>(projected.point.x), static_cast<float>(projected.point.y)};
-                });
+                previousTilePoint, currentTilePoint, prev, absOffsetX - distanceToPrev + 1, labelPlane);
         }
 
         distanceToPrev += currentSegmentDistance;
@@ -371,7 +364,8 @@ std::optional<std::pair<PlacedGlyph, PlacedGlyph>> placeFirstAndLastGlyph(const 
                                                                           const PlacedSymbol& symbol,
                                                                           const LabelPlaneProjector& labelPlane,
                                                                           LineProjectionCache& projections,
-                                                                          const bool returnTileDistance) {
+                                                                          const bool returnTileDistance,
+                                                                          const SymbolElevationFn* getElevation) {
     if (symbol.glyphOffsets.empty()) {
         assert(false);
         return {};
@@ -437,6 +431,53 @@ std::optional<PlacementResult> requiresOrientationChange(const WritingModeType w
     return {};
 }
 
+float labelPlaneTurn(const std::vector<PlacedGlyph>& placedGlyphs) {
+    const PlacedGlyph* previous = nullptr;
+    float previousTurn = 0.0f;
+    float largest = 0.0f;
+    for (const auto& glyph : placedGlyphs) {
+        // A glyph that found no place on the line carries no angle.
+        if (!std::isfinite(glyph.point.x) || !std::isfinite(glyph.point.y)) continue;
+        if (previous) {
+            const float turn = std::abs(std::remainder(glyph.angle - previous->angle, 2.0f * pi_v<float>));
+            largest = std::max(largest, turn + previousTurn);
+            previousTurn = turn;
+        }
+        previous = &glyph;
+    }
+    return largest;
+}
+
+namespace {
+// Layout holds the turn within its angle window to `text-max-angle`, and three glyphs span
+// about two such windows, so a label seen from straight above stays under twice the angle. A
+// single kink the pitch has sharpened still reads; past twice the angle the label runs back
+// into itself.
+constexpr float labelPlaneFoldFactor = 2.0f;
+// While the camera moves, a label that was left out comes back once it is within the angle
+// again. The turn jumps as glyphs pass a vertex of the projected line, so with one limit for
+// going and coming back a label near it would flicker.
+constexpr float labelPlaneUnfoldFactor = 1.0f;
+// The camera is at rest once the labels have been laid out with the same matrix this many
+// more times in a row. A single repeated frame during a slow gesture is not rest, and a map
+// that has stopped moving draws only a few more frames.
+constexpr uint8_t lineLabelUpdatesForRest = 3;
+} // namespace
+
+bool lineLabelCameraAtRest(std::optional<mat4>& lastMatrix, uint8_t& updatesAtRest, const mat4& matrix) {
+    if (lastMatrix && *lastMatrix == matrix) {
+        if (updatesAtRest < lineLabelUpdatesForRest) ++updatesAtRest;
+    } else {
+        lastMatrix = matrix;
+        updatesAtRest = 0;
+    }
+    return updatesAtRest >= lineLabelUpdatesForRest;
+}
+
+float labelPlaneTurnLimit(const float maxAngle, const bool leftOut) {
+    return (leftOut ? labelPlaneUnfoldFactor : labelPlaneFoldFactor) * maxAngle;
+}
+
 PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
                                      const float fontSize,
                                      const bool flip,
@@ -445,7 +486,9 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
                                      LineProjectionCache& projections,
                                      SymbolBucket::DynamicAttributeVector& dynamicVertexArray,
                                      const Point<float>& projectedAnchorPoint,
-                                     const float aspectRatio) {
+                                     const float aspectRatio,
+                                     const SymbolElevationFn* getElevation,
+                                     const float turnLimit) {
     const float fontScale = fontSize / util::ONE_EM;
     const float lineOffsetX = symbol.lineOffset[0] * fontScale;
     const float lineOffsetY = symbol.lineOffset[1] * fontScale;
@@ -462,7 +505,8 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
             symbol,
             labelPlane,
             projections,
-            false);
+            false,
+            getElevation);
         if (!firstAndLastGlyph) {
             return PlacementResult::NotEnoughRoom;
         }
@@ -502,6 +546,10 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
             }
         }
         placedGlyphs.push_back(firstAndLastGlyph->second);
+
+        if (turnLimit < std::numeric_limits<float>::infinity() && labelPlaneTurn(placedGlyphs) > turnLimit) {
+            return PlacementResult::Folded;
+        }
     } else if (symbol.glyphOffsets.size() == 1) {
         // Only a single glyph to place
         // So, determine whether to flip based on projected angle of the line segment it's on
@@ -520,7 +568,7 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
             const Point<float> b = (projectedVertex.signedDistanceFromCamera > 0)
                                        ? Point<float>{static_cast<float>(projectedVertex.point.x),
                                                       static_cast<float>(projectedVertex.point.y)}
-                                       : projectTruncatedLineSegment(symbol.anchorPoint, tileSegmentEnd, a, 1, toClip);
+                                       : projectTruncatedLineSegment(symbol.anchorPoint, tileSegmentEnd, a, 1, labelPlane);
 
             auto orientationChange = requiresOrientationChange(symbol.writingModes, a, b, aspectRatio);
             if (orientationChange) {
@@ -559,7 +607,7 @@ PlacementResult placeGlyphsAlongLine(const PlacedSymbol& symbol,
 }
 
 void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArray,
-                         const std::vector<PlacedSymbol>& placedSymbols,
+                         std::vector<PlacedSymbol>& placedSymbols,
                          const TileProjector& tileProjector,
                          bool pitchWithMap,
                          bool rotateWithMap,
@@ -567,7 +615,15 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
                          const RenderTile& tile,
                          const SymbolSizeBinder& sizeBinder,
                          const TransformState& state,
-                         const Point<float> translation) {
+                         const Point<float> translation,
+                         const SymbolElevationFn* getElevation,
+                         const float maxAngle,
+                         const bool cameraAtRest) {
+    // A label that pitches with the map is laid along its line in the tile, where layout
+    // already held it to the angle. One that faces the viewport is laid along the line as
+    // it projects to the screen, so its turn is checked again there. A map that is not
+    // pitched shows the line as layout saw it, and its labels are left alone.
+    const bool checkTurn = !pitchWithMap && maxAngle < std::numeric_limits<float>::infinity() && state.getPitch() > 0.0;
     const ZoomEvaluatedSize partiallyEvaluatedSize = sizeBinder.evaluateForZoom(static_cast<float>(state.getZoom()));
 
     const std::array<double, 2> clippingBuffer = {
@@ -583,6 +639,9 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
     LineProjectionCache projections;
 
     for (auto& placedSymbol : placedSymbols) {
+        if (!checkTurn) {
+            placedSymbol.foldedInLabelPlane = false;
+        }
         // Don't do calculations for vertical glyphs unless the previous symbol
         // was horizontal and we determined that vertical glyphs were necessary.
         // Also don't do calculations for symbols that are collided and fully
@@ -595,12 +654,14 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
         // immediately after its horizontal counterpart
         useVertical = false;
 
+        const double anchorElev = getElevation ? (*getElevation)(placedSymbol.anchorPoint) : 0.0;
         const ProjectedTilePoint anchorPos = tileProjector.project(
-            {placedSymbol.anchorPoint.x, placedSymbol.anchorPoint.y});
+            {placedSymbol.anchorPoint.x, placedSymbol.anchorPoint.y}, anchorElev);
 
         // Don't bother calculating the correct point for invisible labels.
         if (anchorPos.occluded || !isVisible(anchorPos.point, clippingBuffer)) {
             hideGlyphs(placedSymbol.glyphOffsets.size(), dynamicVertexArray);
+            placedSymbol.foldedInLabelPlane = false;
             continue;
         }
 
@@ -616,6 +677,10 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
 
         const auto projectedAnchor = labelPlane.project(placedSymbol.anchorPoint).point;
         const Point<float> anchorPoint{static_cast<float>(projectedAnchor.x), static_cast<float>(projectedAnchor.y)};
+        // At rest the labels are those of a fresh view: only a moving camera holds a label out.
+        const float turnLimit = checkTurn
+                                    ? labelPlaneTurnLimit(maxAngle, placedSymbol.foldedInLabelPlane && !cameraAtRest)
+                                    : std::numeric_limits<float>::infinity();
 
         projections.reset(placedSymbol.line.size());
         PlacementResult placeUnflipped = placeGlyphsAlongLine(placedSymbol,
@@ -626,22 +691,33 @@ void reprojectLineLabels(SymbolBucket::DynamicAttributeVector& dynamicVertexArra
                                                               projections,
                                                               dynamicVertexArray,
                                                               anchorPoint,
-                                                              state.getSize().aspectRatio());
+                                                              state.getSize().aspectRatio(),
+                                                              getElevation,
+                                                              turnLimit);
 
         useVertical = placeUnflipped == PlacementResult::UseVertical;
 
-        if (placeUnflipped == PlacementResult::NotEnoughRoom || useVertical ||
-            (placeUnflipped == PlacementResult::NeedsFlipping &&
-             placeGlyphsAlongLine(placedSymbol,
-                                  pitchScaledFontSize,
-                                  true /*flipped*/,
-                                  keepUpright,
-                                  labelPlane,
-                                  projections,
-                                  dynamicVertexArray,
-                                  anchorPoint,
-                                  state.getSize().aspectRatio()) == PlacementResult::NotEnoughRoom)) {
+        const PlacementResult placed = placeUnflipped == PlacementResult::NeedsFlipping
+                                           ? placeGlyphsAlongLine(placedSymbol,
+                                                                  pitchScaledFontSize,
+                                                                  true /*flipped*/,
+                                                                  keepUpright,
+                                                                  labelPlane,
+                                                                  projections,
+                                                                  dynamicVertexArray,
+                                                                  anchorPoint,
+                                                                  state.getSize().aspectRatio(),
+                                                                  getElevation,
+                                                                  turnLimit)
+                                           : placeUnflipped;
+
+        if (placed == PlacementResult::NotEnoughRoom || placed == PlacementResult::Folded || useVertical) {
             hideGlyphs(placedSymbol.glyphOffsets.size(), dynamicVertexArray);
+        }
+        if (placed == PlacementResult::Folded) {
+            placedSymbol.foldedInLabelPlane = true;
+        } else if (placed == PlacementResult::OK) {
+            placedSymbol.foldedInLabelPlane = false;
         }
     }
 }

@@ -8,6 +8,7 @@
 #include <mln/math/clamp.hpp>
 #include <mln/math/log2.hpp>
 #include <mln/actor/scheduler.hpp>
+#include <mln/util/projection.hpp>
 #include <mln/util/tile_cover.hpp>
 #include <mln/util/tile_range.hpp>
 #include <mln/util/enum.hpp>
@@ -72,6 +73,7 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
     const auto& subdivisionGranularity = parameters.subdivisionGranularity;
     const bool relayout = needsRelayout || subdivisionGranularity != lastSubdivisionGranularity;
     lastSubdivisionGranularity = subdivisionGranularity;
+    emptyTileIDs.clear();
 
     // If we need a relayout, abandon any cached tiles; they're now stale.
     if (relayout) {
@@ -128,7 +130,10 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
         .tileLodPitchThreshold = parameters.tileLodPitchThreshold,
         .tileLodMode = parameters.tileLodMode,
         .requestedZoom = zoom + util::log2(util::tileSize_D / tileSize),
-        .roundZoom = type == SourceType::Raster || type == SourceType::RasterDEM || type == SourceType::Video};
+        .roundZoom = type == SourceType::Raster || type == SourceType::RasterDEM || type == SourceType::Video,
+        .elevationProvider = parameters.elevationProvider,
+        .tileLodOrigin = parameters.tileLodOrigin,
+        .minZoomReach = parameters.coverMinZoomReach};
 
     if (std::cmp_greater_equal(overscaledZoom, zoomRange.min)) {
         int32_t idealZoom = std::min<int32_t>(zoomRange.max, overscaledZoom);
@@ -166,6 +171,44 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
                                   " tiles, only " + util::toString(idealTiles[0]) + " is taken in Tile mode.");
             idealTiles = {idealTiles[0]};
         }
+
+        // The tile over each position the cover leaves out, at the cover's finest zoom.
+        for (const auto& position : parameters.alsoCover) {
+            const auto at = Projection::project(position, idealZoom);
+            const UnwrappedTileID unwrapped(static_cast<uint8_t>(idealZoom),
+                                            static_cast<int64_t>(std::floor(at.x)),
+                                            static_cast<int64_t>(std::floor(at.y)));
+            const OverscaledTileID extra(static_cast<uint8_t>(tileZoom), unwrapped.wrap, unwrapped.canonical);
+            if (std::none_of(idealTiles.begin(), idealTiles.end(), [&](const OverscaledTileID& tile) {
+                    return tile.wrap == extra.wrap &&
+                           (tile.canonical == extra.canonical || extra.canonical.isChildOf(tile.canonical));
+                })) {
+                idealTiles.push_back(extra);
+            }
+        }
+    }
+
+    if (parameters.coverTileLimit > 0) {
+        util::keepNearestTiles(idealTiles, parameters.coverTileLimit, parameters.coverTileLimitOrigin);
+        util::keepNearestTiles(panTiles, parameters.coverTileLimit, parameters.coverTileLimitOrigin);
+    }
+
+    // After the cap, so that it keeps the tiles it did and only these go
+    if (parameters.leaveOutEmptyTiles && (type == SourceType::Vector || type == SourceType::GeoJSON)) {
+        const auto buildsNothing = [&](const OverscaledTileID& id) {
+            return std::none_of(layers.begin(), layers.end(), [&](const auto& layer) {
+                const auto& impl = *layer->baseImpl;
+                return id.overscaledZ >= std::floor(impl.minZoom) && id.overscaledZ < std::ceil(impl.maxZoom);
+            });
+        };
+        for (auto* cover : {&idealTiles, &panTiles}) {
+            for (const auto& id : *cover) {
+                if (buildsNothing(id)) emptyTileIDs.push_back(id.toUnwrapped());
+            }
+            std::erase_if(*cover, buildsNothing);
+        }
+        std::sort(emptyTileIDs.begin(), emptyTileIDs.end());
+        emptyTileIDs.erase(std::unique(emptyTileIDs.begin(), emptyTileIDs.end()), emptyTileIDs.end());
     }
 
     // Stores a list of all the tiles that we're definitely going to retain.
@@ -198,9 +241,12 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
     // zoom, up to the source's maximum; the globe cover does, like `TileLodMode::Distance`.
     std::optional<util::TileRange> tileRange = std::nullopt;
     if (bounds) {
+        // A variable-zoom cover asks for tiles finer than the nominal zoom near the camera, so
+        // a bounded source has to size its range to its own max zoom.
         const bool variableZoom = parameters.tileLodMode == TileLodMode::Distance ||
+                                  parameters.tileLodMode == TileLodMode::Adaptive ||
                                   parameters.transformState.isGlobeRendering();
-        const int32_t maxZoom = variableZoom ? zoomRange.max : std::min(tileZoom, static_cast<int32_t>(zoomRange.max));
+        int32_t maxZoom = variableZoom ? zoomRange.max : std::min(tileZoom, static_cast<int32_t>(zoomRange.max));
         tileRange = util::TileRange::fromLatLngBounds(*bounds, zoomRange.min, maxZoom);
     }
     auto createTileFn = [&](const OverscaledTileID& tileID) -> Tile* {
@@ -223,6 +269,33 @@ void TilePyramid::update(const std::vector<Immutable<style::LayerProperties>>& l
 
     if (parameters.transformState.isGlobeRendering()) {
         moveTilesToWantedWraps(idealTiles, panTiles);
+    }
+
+    // Keep ancestors of the ideal cover that are already loaded (but not rendered) when asked to.
+    if (parameters.retainAncestorLevels > 0) {
+        std::set<OverscaledTileID> ancestors;
+        for (const auto& id : idealTiles) {
+            const auto& c = id.canonical;
+            for (uint8_t level = 1; level <= parameters.retainAncestorLevels && level <= c.z; ++level) {
+                const auto az = static_cast<uint8_t>(c.z - level);
+                if (az < zoomRange.min) {
+                    break;
+                }
+                ancestors.emplace(az, id.wrap, CanonicalTileID(az, c.x >> level, c.y >> level));
+            }
+        }
+        for (const auto& id : ancestors) {
+            Tile* tile = getTileFn(id);
+            if (!tile) {
+                const auto& cached = cache.getTiles();
+                if (const auto it = cached.find(id); it != cached.end() && it->second->isComplete()) {
+                    tile = tiles.emplace(id, cache.pop(id)).first->second.get();
+                }
+            }
+            if (tile && tile->isComplete()) {
+                retainTileFn(*tile, TileNecessity::Optional);
+            }
+        }
     }
 
     auto previouslyRenderedTiles = std::move(renderedTiles);

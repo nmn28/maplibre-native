@@ -350,9 +350,10 @@ bool SymbolBucket::hasVariableTextAnchors() const {
 
 std::pair<uint32_t, bool> SymbolBucket::registerAtCrossTileIndex(CrossTileSymbolLayerIndex& index,
                                                                  const RenderTile& renderTile,
-                                                                 const TransformState& state) {
+                                                                 const TransformState& state,
+                                                                 const SymbolElevationFn* getElevation) {
     bool firstTimeAdded = index.addBucket(
-        renderTile.getOverscaledTileID(), TileProjector(state, renderTile.id, renderTile.projection), *this);
+        renderTile.getOverscaledTileID(), TileProjector(state, renderTile.id, renderTile.projection), *this, getElevation);
     return std::make_pair(bucketInstanceId, firstTimeAdded);
 }
 
@@ -364,14 +365,15 @@ void SymbolBucket::updateVertices(const Placement& placement,
                                   bool updateOpacities,
                                   const TransformState& state,
                                   const BucketPlacementData& data,
-                                  std::set<uint32_t>& seenIds) {
+                                  std::set<uint32_t>& seenIds,
+                                  const RenderTerrain* terrain) {
     if (updateOpacities) {
         placement.updateBucketOpacities(*this, state, seenIds);
         placementChangesUploaded = false;
         uploaded = false;
     }
 
-    if (placement.updateBucketDynamicAttributeData(*this, state, data)) {
+    if (placement.updateBucketDynamicAttributeData(*this, state, data, /*layerID=*/nullptr, terrain)) {
         dynamicUploaded = false;
         uploaded = false;
     }

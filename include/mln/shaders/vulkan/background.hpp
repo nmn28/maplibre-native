@@ -28,6 +28,7 @@ layout(location = 0) in ivec2 in_position;
 
 layout(push_constant) uniform Constants {
     int ubo_index;
+    layout(offset = 16) vec4 drape_tile;
 } constant;
 
 struct BackgroundDrawableUBO {
@@ -47,8 +48,9 @@ layout(std140, set = LAYER_SET_INDEX, binding = idProjectionUBO) readonly buffer
 void main() {
     const BackgroundDrawableUBO drawable = drawableVector.drawable_ubo[constant.ubo_index];
 
-    gl_Position = projectTile(vec2(in_position), vec2(in_position), projectionVector.projection_ubo[constant.ubo_index]);
-    applySurfaceTransform();
+    gl_Position = drawable.matrix * vec4(in_position, 0.0, 1.0);
+    gl_Position = apply_drape_transform(gl_Position, drawable.matrix, constant.drape_tile);
+    applySurfaceTransform(constant.drape_tile);
 }
 )";
 
@@ -89,6 +91,7 @@ layout(location = 0) in ivec2 in_position;
 
 layout(push_constant) uniform Constants {
     int ubo_index;
+    layout(offset = 16) vec4 drape_tile;
 } constant;
 
 struct BackgroundPatternDrawableUBO {
@@ -139,8 +142,9 @@ void main() {
                                  drawable.tile_units_to_pixels,
                                  in_position);
 
-    gl_Position = projectTile(vec2(in_position), vec2(in_position), projectionVector.projection_ubo[constant.ubo_index]);
-    applySurfaceTransform();
+    gl_Position = drawable.matrix * vec4(in_position, 0.0, 1.0);
+    gl_Position = apply_drape_transform(gl_Position, drawable.matrix, constant.drape_tile);
+    applySurfaceTransform(constant.drape_tile);
 }
 )";
 

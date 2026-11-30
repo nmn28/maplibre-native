@@ -23,6 +23,7 @@ layout (std140) uniform GlobalPaintParamsUBO {
     highp float u_pixel_ratio;
     highp float u_map_zoom;
     lowp float global_pad1;
+    highp vec4 u_drape_tile;
 };
 layout (std140) uniform LinePatternDrawableUBO {
     highp mat4 u_matrix;
@@ -133,22 +134,37 @@ void main() {
     mediump float t = 1.0 - abs(u);
     mediump vec2 offset2 = offset * a_extrude * scale * normal.y * mat2(t, -u, u, t);
 
+    vec4 projected_extrude;
+
 #ifdef PROJECTION_GLOBE
-    float adjustedThickness = projectLineThickness(pos.y);
-    vec4 projected_no_extrude = projectTile(pos + offset2 / u_ratio * adjustedThickness);
-    vec2 extrudedPos = pos + (offset2 + dist) / u_ratio * adjustedThickness;
-    gl_Position = projectTile(extrudedPos);
-    v_tile_x = antimeridianClipX(extrudedPos);
-    vec4 projected_extrude = gl_Position - projected_no_extrude;
+    if (u_drape_tile.w != 0.0) {
+        projected_extrude = u_matrix * vec4(dist / u_ratio, 0.0, 0.0);
+        gl_Position = u_matrix * vec4(pos + offset2 / u_ratio, 0.0, 1.0) + projected_extrude;
+        gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
+    } else {
+        float adjustedThickness = projectLineThickness(pos.y);
+        vec4 projected_no_extrude = projectTile(pos + offset2 / u_ratio * adjustedThickness);
+        vec2 extrudedPos = pos + (offset2 + dist) / u_ratio * adjustedThickness;
+        gl_Position = projectTile(extrudedPos);
+        v_tile_x = antimeridianClipX(extrudedPos);
+        projected_extrude = gl_Position - projected_no_extrude;
+    }
 #else
-    vec4 projected_extrude = u_matrix * vec4(dist / u_ratio, 0.0, 0.0);
+    projected_extrude = u_matrix * vec4(dist / u_ratio, 0.0, 0.0);
     gl_Position = u_matrix * vec4(pos + offset2 / u_ratio, 0.0, 1.0) + projected_extrude;
+    gl_Position = apply_drape_transform(gl_Position, u_matrix, u_drape_tile);
 #endif
 
     // calculate how much the perspective view squishes or stretches the extrude
-    float extrude_length_without_perspective = length(dist);
-    float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * u_units_to_pixels);
-    v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
+    if (drawable_pad1 != 0.0) {
+        // Drawn into a terrain render-to-texture tile with an orthographic matrix;
+        // perspective scaling happens when the textured terrain mesh is projected
+        v_gamma_scale = 1.0;
+    } else {
+        float extrude_length_without_perspective = length(dist);
+        float extrude_length_with_perspective = length(projected_extrude.xy / gl_Position.w * u_units_to_pixels);
+        v_gamma_scale = extrude_length_without_perspective / extrude_length_with_perspective;
+    }
 
     v_linesofar = a_linesofar;
     v_width2 = vec2(outset, inset);

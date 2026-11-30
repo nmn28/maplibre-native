@@ -5,12 +5,15 @@
 #include <mln/map/transform_state.hpp>
 #include <mln/style/light.hpp>
 #include <mln/style/sky.hpp>
+#include <mln/style/terrain.hpp>
 #include <mln/style/image.hpp>
 #include <mln/style/source.hpp>
 #include <mln/style/layer.hpp>
 #include <mln/text/glyph.hpp>
 #include <mln/util/chrono.hpp>
+#include <mln/util/color.hpp>
 #include <mln/util/feature.hpp>
+#include <mln/util/geo.hpp>
 #include <mln/util/immutable.hpp>
 
 #include <numbers>
@@ -39,6 +42,7 @@ public:
     const style::TransitionOptions transitionOptions;
     const Immutable<style::Light::Impl> light;
     const std::optional<Immutable<style::Sky::Impl>> sky;
+    const std::optional<Immutable<style::Terrain::Impl>> terrain;
     const Immutable<std::vector<Immutable<style::Image::Impl>>> images;
     const Immutable<std::vector<Immutable<style::Source::Impl>>> sources;
     const Immutable<std::vector<Immutable<style::Layer::Impl>>> layers;
@@ -65,6 +69,13 @@ public:
     double tileLodPitchThreshold = (60.0 / 180.0) * std::numbers::pi;
     double tileLodZoomShift = 0;
     TileLodMode tileLodMode = TileLodMode::Default;
+    TerrainLoadMode terrainLoadMode = TerrainLoadMode::Quality;
+    TerrainSkirtLength terrainSkirtLength = TerrainSkirtLength::Auto;
+    // Distance haze over the terrain (Map::setTerrainHaze); a range of 0 is no haze.
+    Color terrainHazeColor;
+    float terrainHazeRange = 0.0f;
+    bool debugAboveGroundLog = false;
+    std::optional<LatLng> transitionTargetCenter;
 
     SubdivisionGranularitySetting subdivisionGranularity = SubdivisionGranularitySetting::none();
 };

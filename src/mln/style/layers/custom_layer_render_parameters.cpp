@@ -2,6 +2,7 @@
 #include <mln/map/transform_state.hpp>
 #include <mln/renderer/paint_parameters.hpp>
 #include <mln/tile/tile_id.hpp>
+#include <mln/renderer/render_terrain.hpp>
 #include <mln/util/mat4.hpp>
 
 namespace mln {
@@ -27,6 +28,10 @@ CustomLayerRenderParameters::CustomLayerRenderParameters(const mln::PaintParamet
     const ProjectionData projection = state.getProjectionData(UnwrappedTileID(0, 0, 0));
     globeProjectionMatrix = projection.mainMatrix;
     globeClippingPlane = projection.clippingPlane;
+
+    if (paintParameters.terrain) {
+        terrainExaggeration = paintParameters.terrain->getExaggeration();
+    }
 }
 
 } // namespace style

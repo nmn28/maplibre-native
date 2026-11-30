@@ -18,6 +18,7 @@ struct ShaderSource<BuiltIn::FillOutlineShader, gfx::Backend::Type::OpenGL> {
     highp float u_pixel_ratio;
     highp float u_map_zoom;
     lowp float global_pad1;
+    highp vec4 u_drape_tile;
 };
 
 layout (std140) uniform FillOutlineDrawableUBO {
@@ -67,7 +68,11 @@ opacity = unpack_mix_vec2(a_opacity, u_opacity_t);
 lowp float opacity = u_opacity;
 #endif
 
-    gl_Position = projectTile(a_pos, a_pos);
+    if (u_drape_tile.w != 0.0) {
+        gl_Position = apply_drape_transform(u_matrix * vec4(a_pos, 0.0, 1.0), u_matrix, u_drape_tile);
+    } else {
+        gl_Position = projectTile(a_pos, a_pos);
+    }
     v_pos = (gl_Position.xy / gl_Position.w + 1.0) / 2.0 * u_world_size;
 }
 )";

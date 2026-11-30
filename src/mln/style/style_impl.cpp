@@ -38,6 +38,7 @@ Style::Impl::Impl(std::shared_ptr<FileSource> fileSource_, float pixelRatio, con
       spriteLoader(std::make_unique<SpriteLoader>(pixelRatio, threadPool_)),
       light(std::make_unique<Light>()),
       projection(std::make_unique<Projection>()),
+      terrain(nullptr),
       observer(&nullObserver) {
     spriteLoader->setObserver(this);
     light->setObserver(this);
@@ -134,6 +135,12 @@ void Style::Impl::parse(const std::string& json_) {
     setLight(std::make_unique<Light>(parser.light));
     setSky(parser.sky ? std::make_unique<Sky>(std::move(*parser.sky)) : nullptr);
     setProjection(std::make_unique<Projection>(parser.projection));
+
+    if (parser.terrain) {
+        setTerrain(std::make_unique<Terrain>(*parser.terrain));
+    } else {
+        setTerrain(nullptr);
+    }
 
     if (fileSource) {
         if (parser.sprites.empty()) {
@@ -379,6 +386,20 @@ Projection* Style::Impl::getProjection() const {
     return projection.get();
 }
 
+void Style::Impl::setTerrain(std::unique_ptr<Terrain> terrain_) {
+    terrain = std::move(terrain_);
+    if (terrain) {
+        terrain->setObserver(this);
+        onTerrainChanged(*terrain);
+    } else {
+        observer->onUpdate();
+    }
+}
+
+Terrain* Style::Impl::getTerrain() const {
+    return terrain.get();
+}
+
 std::string Style::Impl::getName() const {
     return name;
 }
@@ -559,6 +580,10 @@ void Style::Impl::onSkyChanged(const Sky&) {
 }
 
 void Style::Impl::onProjectionChanged(const Projection&) {
+    observer->onUpdate();
+}
+
+void Style::Impl::onTerrainChanged(const Terrain&) {
     observer->onUpdate();
 }
 

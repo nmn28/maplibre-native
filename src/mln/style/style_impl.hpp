@@ -9,6 +9,7 @@
 #include <mln/style/light_observer.hpp>
 #include <mln/style/projection_observer.hpp>
 #include <mln/style/sky_observer.hpp>
+#include <mln/style/terrain_observer.hpp>
 #include <mln/sprite/sprite_loader_observer.hpp>
 #include <mln/style/image.hpp>
 #include <mln/style/source.hpp>
@@ -42,6 +43,7 @@ class Style::Impl : public SpriteLoaderObserver,
                     public LightObserver,
                     public SkyObserver,
                     public ProjectionObserver,
+                    public TerrainObserver,
                     public util::noncopyable {
 public:
     Impl(std::shared_ptr<FileSource>, float pixelRatio, const TaggedScheduler& threadPool_);
@@ -95,6 +97,9 @@ public:
 
     void setProjection(std::unique_ptr<Projection>);
     Projection* getProjection() const;
+
+    void setTerrain(std::unique_ptr<Terrain>);
+    Terrain* getTerrain() const;
     /// Set a global state property. A null value resets the property to the
     /// default defined in the style's root "state" property (or null).
     void setGlobalStateProperty(const std::string& property, const Value& value);
@@ -143,6 +148,7 @@ private:
     std::unique_ptr<Light> light;
     std::unique_ptr<Sky> sky;
     std::unique_ptr<Projection> projection;
+    std::unique_ptr<Terrain> terrain;
     std::unordered_map<std::string, bool> spritesLoadingStatus;
 
     // Global state for the "global-state" expression. The map itself is
@@ -177,6 +183,9 @@ private:
 
     // ProjectionObserver implementation.
     void onProjectionChanged(const Projection&) override;
+
+    // TerrainObserver implementation.
+    void onTerrainChanged(const Terrain&) override;
 
     Observer nullObserver;
     Observer* observer = &nullObserver;

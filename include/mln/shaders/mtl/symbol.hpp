@@ -89,7 +89,7 @@ struct ShaderSource<BuiltIn::SymbolIconShader, gfx::Backend::Type::Metal> {
 
     static const std::array<AttributeInfo, 1> attributes;
     static const std::array<AttributeInfo, 10> instanceAttributes;
-    static const std::array<TextureInfo, 1> textures;
+    static const std::array<TextureInfo, 3> textures;
 
     static constexpr auto prelude = symbolShaderPrelude;
     static constexpr auto source = R"(
@@ -147,7 +147,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const SymbolInstance* symbolInstances [[buffer(symbolUBOCount + 2)]],
                                 device const DynamicInstance* dynamicInstances [[buffer(symbolUBOCount + 3)]],
                                 device const OpacityInstance* opacityInstances [[buffer(symbolUBOCount + 4)]],
-                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]]) {
+                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]],
+                                texture2d<float, access::sample> demTexture [[texture(1)]],
+                                sampler demSampler [[sampler(1)]],
+                                texture2d<float, access::sample> depthTexture [[texture(2)]],
+                                sampler depthSampler [[sampler(2)]]) {
 
 #if defined(HAS_UNIFORM_u_sorted_instance)
     const uint instance = instanceID;
@@ -274,9 +278,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         .position     = position,
         .tex          = half2(a_tex / drawable.texsize),
 #if defined(HAS_UNIFORM_u_opacity)
-        .fade_opacity = fo,
+        .fade_opacity = fo * vis,
 #else
-        .opacity      = fo,
+        .opacity      = fo * vis,
 #endif
     };
 }
@@ -311,7 +315,7 @@ struct ShaderSource<BuiltIn::SymbolSDFShader, gfx::Backend::Type::Metal> {
 
     static const std::array<AttributeInfo, 1> attributes;
     static const std::array<AttributeInfo, 14> instanceAttributes;
-    static const std::array<TextureInfo, 1> textures;
+    static const std::array<TextureInfo, 3> textures;
 
     static constexpr auto prelude = symbolShaderPrelude;
     static constexpr auto source = R"(
@@ -394,7 +398,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const SymbolInstance* symbolInstances [[buffer(symbolUBOCount + 2)]],
                                 device const DynamicInstance* dynamicInstances [[buffer(symbolUBOCount + 3)]],
                                 device const OpacityInstance* opacityInstances [[buffer(symbolUBOCount + 4)]],
-                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]]) {
+                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]],
+                                texture2d<float, access::sample> demTexture [[texture(1)]],
+                                sampler demSampler [[sampler(1)]],
+                                texture2d<float, access::sample> depthTexture [[texture(2)]],
+                                sampler depthSampler [[sampler(2)]]) {
 
 #if defined(HAS_UNIFORM_u_sorted_instance)
     const uint instance = instanceID;
@@ -537,7 +545,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         .tex          = half2(a_tex / drawable.texsize),
         .gamma_scale  = half(position.w),
         .fontScale    = half(fontScale),
-        .fade_opacity = fo,
+        .fade_opacity = fo * vis,
     };
 }
 
@@ -611,7 +619,7 @@ struct ShaderSource<BuiltIn::SymbolTextAndIconShader, gfx::Backend::Type::Metal>
 
     static const std::array<AttributeInfo, 1> attributes;
     static const std::array<AttributeInfo, 14> instanceAttributes;
-    static const std::array<TextureInfo, 2> textures;
+    static const std::array<TextureInfo, 4> textures;
 
     static constexpr auto prelude = symbolShaderPrelude;
     static constexpr auto source = R"(
@@ -699,7 +707,11 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
                                 device const SymbolInstance* symbolInstances [[buffer(symbolUBOCount + 2)]],
                                 device const DynamicInstance* dynamicInstances [[buffer(symbolUBOCount + 3)]],
                                 device const OpacityInstance* opacityInstances [[buffer(symbolUBOCount + 4)]],
-                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]]) {
+                                device const DataInstance* dataInstances [[buffer(symbolUBOCount + 5)]],
+                                texture2d<float, access::sample> demTexture [[texture(1)]],
+                                sampler demSampler [[sampler(1)]],
+                                texture2d<float, access::sample> depthTexture [[texture(2)]],
+                                sampler depthSampler [[sampler(2)]]) {
 
 #if defined(HAS_UNIFORM_u_sorted_instance)
     const uint instance = instanceID;
@@ -824,13 +836,17 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
     }
     const float gamma_scale = position.w;
     const bool is_icon = (is_sdf == ICON);
+    // Fade out symbols hidden behind the terrain (see calculate_visibility)
+    // and symbols over ground the distance haze has taken (see haze_visibility)
+    const half vis = half(calculate_visibility(projectedPoint, depthTexture, depthSampler, drawable.depth_enabled, paintParams.units_to_pixels.y) *
+                          haze_visibility(projectedPoint.w, drawable.haze_alpha, drawable.haze_ramp));
 
     return {
         .position     = position,
         .tex          = half2(a_tex / (is_icon ? drawable.texsize_icon : drawable.texsize)),
         .gamma_scale  = half(gamma_scale),
         .fontScale    = half(fontScale),
-        .fade_opacity = fo,
+        .fade_opacity = fo * vis,
         .is_icon      = is_icon,
 
 #if !defined(HAS_UNIFORM_u_fill_color)

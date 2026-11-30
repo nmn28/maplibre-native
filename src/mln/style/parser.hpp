@@ -6,6 +6,7 @@
 #include <mln/style/light.hpp>
 #include <mln/style/projection.hpp>
 #include <mln/style/sky.hpp>
+#include <mln/style/terrain.hpp>
 
 #include <mln/text/glyph.hpp>
 
@@ -45,6 +46,7 @@ public:
     Light light;
     std::optional<Sky> sky;
     Projection projection;
+    std::optional<Terrain> terrain;
 
     // Default values of the root "state" property, keyed by state property
     // name, used by the "global-state" expression.
@@ -66,6 +68,7 @@ private:
     void parseLight(const JSValue&);
     void parseSky(const JSValue&);
     void parseProjection(const JSValue&);
+    void parseTerrain(const JSValue&);
     void parseState(const JSValue&);
     void parseSources(const JSValue&);
     void parseSprites(const JSValue&);

@@ -227,15 +227,31 @@ void LineLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParameters
         const auto anchor = evaluated.get<LineTranslateAnchor>();
         constexpr bool nearClipped = false;
         constexpr bool inViewportPixelUnits = false; // from RenderTile::translatedMatrix
-        const auto projection = getProjectionData(
-            tileID, parameters, translation, anchor, nearClipped, inViewportPixelUnits, drawable);
-        const auto& matrix = projection.fallbackMatrix;
+        bool renderingToTerrain = false;
+        const auto terrainMatrix = getTileMatrix(tileID,
+                                          parameters,
+                                          translation,
+                                          anchor,
+                                          nearClipped,
+                                          inViewportPixelUnits,
+                                          drawable,
+                                          /*aligned=*/false,
+                                          /*renderToTerrain=*/true,
+                                          &renderingToTerrain);
+        mat4 matrix;
+        if (renderingToTerrain) {
+            matrix = terrainMatrix;
+        } else {
+            const auto projection = getProjectionData(
+                tileID, parameters, translation, anchor, nearClipped, inViewportPixelUnits, drawable);
+            matrix = projection.fallbackMatrix;
 #if MLN_UBO_CONSOLIDATION
-        projectionUBOVector[i] = toProjectionUBO(projection);
+            projectionUBOVector[i] = toProjectionUBO(projection);
 #else
-        const auto projectionUBO = toProjectionUBO(projection);
-        drawable.mutableUniformBuffers().createOrUpdate(idProjectionUBO, &projectionUBO, context);
+            const auto projectionUBO = toProjectionUBO(projection);
+            drawable.mutableUniformBuffers().createOrUpdate(idProjectionUBO, &projectionUBO, context);
 #endif
+        }
 
 #if !MLN_UBO_CONSOLIDATION
         auto& drawableUniforms = drawable.mutableUniformBuffers();
@@ -256,7 +272,7 @@ void LineLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParameters
                     .gapwidth_t = std::get<0>(binders->get<LineGapWidth>()->interpolationFactor(zoom)),
                     .offset_t = std::get<0>(binders->get<LineOffset>()->interpolationFactor(zoom)),
                     .width_t = std::get<0>(binders->get<LineWidth>()->interpolationFactor(zoom)),
-                    .pad1 = 0
+                    .pad1 = renderingToTerrain ? 1.0f : 0.0f
                 };
 
 #if !MLN_UBO_CONSOLIDATION
@@ -279,7 +295,7 @@ void LineLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParameters
                     .gapwidth_t = std::get<0>(binders->get<LineGapWidth>()->interpolationFactor(zoom)),
                     .offset_t = std::get<0>(binders->get<LineOffset>()->interpolationFactor(zoom)),
                     .width_t = std::get<0>(binders->get<LineWidth>()->interpolationFactor(zoom)),
-                    .pad1 = 0,
+                    .pad1 = renderingToTerrain ? 1.0f : 0.0f,
                     .pad2 = 0
                 };
 
@@ -309,7 +325,7 @@ void LineLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParameters
                     .pattern_from_t = std::get<0>(binders->get<LinePattern>()->interpolationFactor(zoom)),
                     .pattern_to_t = std::get<1>(binders->get<LinePattern>()->interpolationFactor(zoom)),
                     .floorwidth_t = std::get<0>(binders->get<LineFloorWidth>()->interpolationFactor(zoom)),
-                    .pad1 = 0,
+                    .pad1 = renderingToTerrain ? 1.0f : 0.0f,
                     .pad2 = 0,
                     .pad3 = 0
                 };
@@ -383,7 +399,7 @@ void LineLayerTweaker::execute(LayerGroupBase& layerGroup, const PaintParameters
                         .offset_t = std::get<0>(binders->get<LineOffset>()->interpolationFactor(zoom)),
                         .width_t = std::get<0>(binders->get<LineWidth>()->interpolationFactor(zoom)),
                         .floorwidth_t = std::get<0>(binders->get<LineFloorWidth>()->interpolationFactor(zoom)),
-                        .pad1 = 0,
+                        .pad1 = renderingToTerrain ? 1.0f : 0.0f,
                         .pad2 = 0
                     };
 

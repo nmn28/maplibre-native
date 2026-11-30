@@ -25,7 +25,7 @@ struct alignas(16) HeatmapDrawableUBO {
     /* 76 */ float globe_extrude_scale;
     /* 80 */
 };
-static_assert(sizeof(HeatmapDrawableUBO) == 5 * 16, "wrong size");
+static_assert(sizeof(HeatmapDrawableUBO) == 8 * 16, "wrong size");
 
 /// Evaluated properties that do not depend on the tile
 struct alignas(16) HeatmapEvaluatedPropsUBO {
@@ -47,7 +47,7 @@ struct ShaderSource<BuiltIn::HeatmapShader, gfx::Backend::Type::Metal> {
 
     static const std::array<AttributeInfo, 3> attributes;
     static constexpr std::array<AttributeInfo, 0> instanceAttributes{};
-    static const std::array<TextureInfo, 0> textures;
+    static const std::array<TextureInfo, 2> textures;
 
     static constexpr auto prelude = heatmapShaderPrelude;
     static constexpr auto source = R"(
@@ -67,6 +67,7 @@ struct FragmentStage {
     float4 position [[position, invariant]];
     float weight;
     float2 extrude;
+    float visibility;
 };
 
 // Effective "0" in the kernel density texture to adjust the kernel size to;
@@ -135,6 +136,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         .position    = position,
         .weight      = weight,
         .extrude     = extrude,
+        .visibility  = visibility,
     };
 }
 
@@ -146,7 +148,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]],
 
     // Kernel density estimation with a Gaussian kernel of size 5x5
     const float d = -0.5 * 3.0 * 3.0 * dot(in.extrude, in.extrude);
-    const float val = in.weight * props.intensity * GAUSS_COEF * exp(d);
+    const float val = in.weight * props.intensity * GAUSS_COEF * exp(d) * in.visibility;
 
     return half4(val, 1.0, 1.0, 1.0);
 }

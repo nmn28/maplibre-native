@@ -3,6 +3,7 @@
 #include <mln/layout/symbol_instance.hpp>
 #include <mln/map/tile_projector.hpp>
 #include <mln/renderer/buckets/symbol_bucket.hpp>
+#include <mln/renderer/render_terrain.hpp>
 #include <mln/renderer/render_tile.hpp>
 #include <mln/tile/tile.hpp>
 #include <mln/util/instrumentation.hpp>
@@ -110,8 +111,11 @@ void CrossTileSymbolLayerIndex::handleWrapJump(float newLng) {
 
 namespace {
 
-bool isInVewport(const TileProjector& projector, const Point<float>& point) {
-    const auto projected = projector.projectAsDrawn({point.x, point.y});
+// On terrain the point is lifted to the ground under it: at sea level, ground high above it near
+// the camera projects far below where it is drawn, and its labels were dropped while on screen.
+bool isInVewport(const TileProjector& projector, const Point<float>& point, const SymbolElevationFn* getElevation = nullptr) {
+    const double elevation = getElevation ? (*getElevation)(point) : 0.0;
+    const auto projected = projector.projectAsDrawn({point.x, point.y}, elevation);
     const auto& p = projected.point;
 
     // buffer covers area of the next zoom level (current zoom - 1 covered area).
@@ -124,7 +128,8 @@ bool isInVewport(const TileProjector& projector, const Point<float>& point) {
 
 bool CrossTileSymbolLayerIndex::addBucket(const OverscaledTileID& tileID,
                                           const TileProjector& projector,
-                                          SymbolBucket& bucket) {
+                                          SymbolBucket& bucket,
+                                          const SymbolElevationFn* getElevation) {
     auto& thisZoomIndexes = indexes[tileID.overscaledZ];
     auto previousIndex = thisZoomIndexes.find(tileID);
     if (previousIndex == thisZoomIndexes.end()) {
@@ -159,7 +164,8 @@ bool CrossTileSymbolLayerIndex::addBucket(const OverscaledTileID& tileID,
         // For overscaled tiles the viewport might be showing only a small part of the tile,
         // so we filter out the off-screen symbols to improve the performance.
         for (auto& symbolInstance : bucket.symbolInstances) {
-            if (symbolInstance.check(SYM_GUARD_LOC) && isInVewport(projector, symbolInstance.getAnchor().point)) {
+            if (symbolInstance.check(SYM_GUARD_LOC) &&
+                isInVewport(projector, symbolInstance.getAnchor().point, getElevation)) {
                 symbolInstance.setCrossTileID(0u);
             } else {
                 symbolInstance.setCrossTileID(SymbolInstance::invalidCrossTileID);
@@ -234,7 +240,7 @@ bool CrossTileSymbolLayerIndex::removeStaleBuckets(const std::unordered_set<uint
 
 CrossTileSymbolIndex::CrossTileSymbolIndex() = default;
 
-auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer, float lng, const TransformState& state)
+auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer, float lng, const TransformState& state, const RenderTerrain* terrain)
     -> AddLayerResult {
     MLN_TRACE_FUNC();
     MLN_ZONE_STR(layer.getID());
@@ -257,7 +263,12 @@ auto CrossTileSymbolIndex::addLayer(const RenderLayer& layer, float lng, const T
     for (const auto& item : layer.getPlacementData()) {
         const RenderTile& renderTile = item.tile;
         Bucket& bucket = item.bucket;
-        auto pair = bucket.registerAtCrossTileIndex(layerIndex, renderTile, state);
+        // Only an overscaled tile's symbols are tested against the viewport.
+        std::optional<SymbolElevationFn> elevation;
+        if (terrain && renderTile.getOverscaledTileID().overscaleFactor() > 1u) {
+            elevation = terrain->elevationSampler(renderTile.id);
+        }
+        auto pair = bucket.registerAtCrossTileIndex(layerIndex, renderTile, state, elevation ? &*elevation : nullptr);
         assert(pair.first != 0u);
         if (pair.second) result |= AddLayerResult::BucketsAdded;
         currentBucketIDs.insert(pair.first);

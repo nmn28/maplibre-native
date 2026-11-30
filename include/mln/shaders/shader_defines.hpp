@@ -78,6 +78,12 @@ enum {
     symbolLayerSSBOCount = drawableReservedUBOCount
 };
 
+enum {
+    idTerrainDrawableUBO = idDrawableReservedVertexOnlyUBO,    // SSBO
+    idTerrainTilePropsUBO = idDrawableReservedFragmentOnlyUBO, // SSBO
+    terrainLayerSSBOCount = drawableReservedUBOCount
+};
+
 // layer UBOs
 static constexpr uint32_t layerUBOStartId = std::max({static_cast<uint32_t>(drawableReservedUBOCount),
                                                       static_cast<uint32_t>(backgroundLayerSSBOCount),
@@ -89,7 +95,8 @@ static constexpr uint32_t layerUBOStartId = std::max({static_cast<uint32_t>(draw
                                                       static_cast<uint32_t>(colorReliefLayerSSBOCount),
                                                       static_cast<uint32_t>(lineLayerSSBOCount),
                                                       static_cast<uint32_t>(rasterLayerSSBOCount),
-                                                      static_cast<uint32_t>(symbolLayerSSBOCount)});
+                                                      static_cast<uint32_t>(symbolLayerSSBOCount),
+                                                      static_cast<uint32_t>(terrainLayerSSBOCount)});
 
 #if MLN_RENDER_BACKEND_VULKAN
 #define getEnumValue(packed, unpacked) unpacked
@@ -163,6 +170,11 @@ enum {
     atmosphereLayerUBOCount
 };
 
+enum {
+    idTerrainEvaluatedPropsUBO = getEnumValue(terrainLayerSSBOCount, layerUBOStartId),
+    terrainLayerUBOCount
+};
+
 // drawable SSBOs
 
 static constexpr uint32_t drawableSSBOStartId = std::max({static_cast<uint32_t>(backgroundLayerUBOCount),
@@ -176,7 +188,8 @@ static constexpr uint32_t drawableSSBOStartId = std::max({static_cast<uint32_t>(
                                                           static_cast<uint32_t>(rasterLayerUBOCount),
                                                           static_cast<uint32_t>(symbolLayerUBOCount),
                                                           static_cast<uint32_t>(skyLayerUBOCount),
-                                                          static_cast<uint32_t>(atmosphereLayerUBOCount)});
+                                                          static_cast<uint32_t>(atmosphereLayerUBOCount),
+                                                          static_cast<uint32_t>(terrainLayerUBOCount)});
 
 enum {
     idFillPosVertexDrawableUBO = getEnumValue(fillLayerUBOCount, drawableSSBOStartId),
@@ -278,6 +291,10 @@ enum {
 };
 
 enum {
+    terrainUBOCount = getEnumValue(terrainLayerUBOCount, drawableUBOStartId)
+};
+
+enum {
     idWideVectorUniformsUBO = getEnumValue(idDrawableReservedVertexOnlyUBO, drawableUBOStartId),         // UBO
     idWideVectorUniformWideVecUBO = getEnumValue(drawableReservedUBOCount, idWideVectorUniformsUBO + 1), // UBO
     wideVectorUBOCount
@@ -303,6 +320,7 @@ static constexpr uint32_t maxUBOCountPerShader = std::max({static_cast<uint32_t>
                                                            static_cast<uint32_t>(symbolUBOCount),
                                                            static_cast<uint32_t>(skyLayerUBOCount),
                                                            static_cast<uint32_t>(atmosphereLayerUBOCount),
+                                                           static_cast<uint32_t>(terrainUBOCount),
                                                            static_cast<uint32_t>(wideVectorUBOCount)});
 
 static constexpr uint32_t maxSSBOCountPerLayer = layerUBOStartId - layerSSBOStartId;
@@ -318,6 +336,8 @@ enum {
 };
 
 enum {
+    idCircleDEMTexture,
+    idCircleDepthTexture,
     circleTextureCount
 };
 
@@ -341,12 +361,15 @@ enum {
 
 enum {
     idFillExtrusionImageTexture,
+    idFillExtrusionDEMTexture,
     fillExtrusionTextureCount
 };
 
 enum {
     idHeatmapImageTexture,
     idHeatmapColorRampTexture,
+    idHeatmapDEMTexture,
+    idHeatmapDepthTexture,
     heatmapTextureCount
 };
 
@@ -382,7 +405,16 @@ enum {
 enum {
     idSymbolImageTexture,
     idSymbolImageIconTexture,
+    idSymbolDEMTexture,
+    idSymbolDepthTexture,
     symbolTextureCount
+};
+
+enum {
+    idTerrainDEMTexture,
+    idTerrainMapTexture,
+    idTerrainDEMArrayTexture, // sampler2DArray of packed DEM tiles for the instanced GL depth pass
+    terrainTextureCount
 };
 
 static constexpr uint32_t maxTextureCountPerShader = std::max({static_cast<uint32_t>(backgroundTextureCount),
@@ -398,7 +430,8 @@ static constexpr uint32_t maxTextureCountPerShader = std::max({static_cast<uint3
                                                                static_cast<uint32_t>(lineTextureCount),
                                                                static_cast<uint32_t>(locationIndicatorTextureCount),
                                                                static_cast<uint32_t>(rasterTextureCount),
-                                                               static_cast<uint32_t>(symbolTextureCount)});
+                                                               static_cast<uint32_t>(symbolTextureCount),
+                                                               static_cast<uint32_t>(terrainTextureCount)});
 
 // Vertex attribute defines
 enum {
@@ -474,6 +507,8 @@ enum {
 #else
     idFillExtrusionNormal2DVertexAttribute,
 #endif
+    // Both paths: polygon centroid for terrain elevation
+    idFillExtrusionCentroidVertexAttribute,
 
     // Data driven
     idFillExtrusionBaseVertexAttribute,
@@ -574,6 +609,13 @@ enum {
 };
 
 enum {
+    idTerrainPosVertexAttribute,
+    idTerrainTexturePosVertexAttribute,
+    idTerrainInstanceVertexAttribute, // per-instance index for the instanced GL depth pass
+    terrainVertexAttributeCount
+};
+
+enum {
     idWideVectorScreenPos,
     idWideVectorColor,
     idWideVectorIndex,
@@ -611,6 +653,7 @@ static constexpr uint32_t maxAttributeCountPerShader = std::max({
     static_cast<uint32_t>(skyVertexAttributeCount),
     static_cast<uint32_t>(atmosphereVertexAttributeCount),
     static_cast<uint32_t>(symbolAttributeCount),
+    static_cast<uint32_t>(terrainVertexAttributeCount),
     static_cast<uint32_t>(wideVectorAttributeCount),
     static_cast<uint32_t>(wideVectorInstanceAttributeCount),
 });
