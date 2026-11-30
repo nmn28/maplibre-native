@@ -318,7 +318,6 @@ void TransformState::updateStateFromCamera() {
     double travel;
     if (dz < -1.0e-9 && heightAbovePlane > 1.0e-9 && newPitch <= maxMercatorHorizonAngle) {
         zoom = util::log2(centerDistance / (heightAbovePlane / std::cos(newPitch) * util::tileSize_D));
-        newScale = util::clamp(std::pow(2.0, zoom), min_scale, max_scale);
         travel = -heightAbovePlane / dz;
     } else {
         zoom = 14;

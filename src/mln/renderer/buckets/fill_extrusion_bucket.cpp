@@ -250,8 +250,8 @@ void FillExtrusionBucket::addFeature(const GeometryTileFeature& feature,
                 triangles.emplace_back(triangleIndex, triangleIndex + 2, triangleIndex + 1);
                 triangles.emplace_back(triangleIndex + 1, triangleIndex + 2, triangleIndex + 3);
                 triangleIndex += 4;
-                triangleSegment.vertexLength += 4;
-                triangleSegment.indexLength += 6;
+                triangleSegment->vertexLength += 4;
+                triangleSegment->indexLength += 6;
             }
 #endif
         };
@@ -305,9 +305,9 @@ void FillExtrusionBucket::addFeature(const GeometryTileFeature& feature,
         if (roof) {
             const auto roofVertex = [](int16_t x, int16_t y) {
 #if MLN_USE_FILL_EXTRUSION_INSTANCING
-                return FillExtrusionBucket::layoutVertex(Point<double>(x, y), 0, true);
+                return FillExtrusionBucket::layoutVertex(Point<double>(x, y), 0, true, {0, 0});
 #else
-                return FillExtrusionBucket::layoutVertex(Point<double>(x, y), 0, 0, 1, 0);
+                return FillExtrusionBucket::layoutVertex(Point<double>(x, y), 0, 0, 1, 0, {0, 0});
 #endif
             };
             gfx::fillLargeMeshArrays(

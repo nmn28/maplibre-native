@@ -14,6 +14,7 @@
 #include <mln/util/logging.hpp>
 
 #include <mln/renderer/layers/raster_layer_tweaker.hpp>
+#include <mln/gfx/image_drawable_data.hpp>
 #include <mln/gfx/drawable_impl.hpp>
 #include <mln/gfx/drawable_builder.hpp>
 #include <mln/renderer/layer_group.hpp>

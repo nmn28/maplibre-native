@@ -51,7 +51,7 @@ PlacementResult place(const TransformState& state, const float turnLimit, std::s
     const PlacedSymbol symbol = labelAcrossTheBend();
     const UnwrappedTileID tileID(0, 0, 0);
     const TileProjector tileProjector(state, tileID);
-    const float pixelsToTileUnits = tileID.canonical.pixelsToTileUnits(1.0f, static_cast<float>(state.getZoom()));
+    const float pixelsToTileUnits = tileID.pixelsToTileUnits(1.0f, static_cast<float>(state.getZoom()));
     const LabelPlaneProjector labelPlane(tileProjector, true /*pitchWithMap*/, false /*rotateWithMap*/, pixelsToTileUnits);
     LineProjectionCache projections;
     projections.reset(symbol.line.size());
