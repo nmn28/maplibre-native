@@ -16,62 +16,81 @@ using namespace mln;
 
 namespace {
 
-// A line that turns by 20 degrees at (1000, 1000): it comes in 10 degrees to one side of the
-// y axis and leaves 10 degrees to the other. Layout allows a label across that bend at any
-// text-max-angle of 20 degrees or more.
+// A line that turns by 60 degrees at (4096, 4096) — the tile centre, which maps to LatLng(0, 0)
+// at z=0. The bend is 30 degrees to each side of the y axis. At pitch 0 the on-screen bend is
+// ~60°; with foreshortening from camera pitch, it grows past 90° and triggers Folded.
+// The segments are 200 tile units long so they stay in front of the camera at high pitch.
 PlacedSymbol labelAcrossTheBend() {
-    PlacedSymbol symbol(Point<float>{998.3f, 990.2f}, // 10 units before the bend
+    // Each segment: dx = 200*sin(30°) = 100, dy = 200*cos(30°) ≈ 173.
+    // line: (3996, 3923) → (4096, 4096) → (3996, 4269)
+    // Anchor 10 units before the bend along the incoming segment.
+    PlacedSymbol symbol(Point<float>{4091.0f, 4087.3f}, // 10 units before the bend
                         0,
                         24.0f,
                         24.0f,
                         {{0.0f, 0.0f}},
                         WritingModeType::Horizontal,
-                        GeometryCoordinates{{653, -970}, {1000, 1000}, {653, 2970}},
+                        GeometryCoordinates{{3996, 3923}, {4096, 4096}, {3996, 4269}},
                         {},
                         std::nullopt);
     symbol.glyphOffsets = {-77.0f, -55.0f, -33.0f, -11.0f, 11.0f, 33.0f, 55.0f, 77.0f};
     return symbol;
 }
 
-// Build a TransformState centred on the tile that the test label lives in, pitched to
-// produce the given y-shrink factor in the label plane. The label is at ~(1000,1000) in
-// tile coordinates of tile 0/0/0, which covers the whole world.
-TransformState cameraWithShrink(const double shrink) {
+// Build a TransformState centred on the label anchor at LatLng(0, 0) — tile centre of 0/0/0.
+// With pitchWithMap=false (viewport-facing labels), perspective foreshortening amplifies bends.
+TransformState cameraAtPitch(double pitchDeg) {
     Transform transform;
     transform.resize({512, 512});
-    // Pitch that gives the desired shrink: cos(pitch) ≈ shrink for the y axis.
-    // This isn't exact (perspective adds nonlinearity), but the test assertions
-    // are about the qualitative behaviour (OK vs Folded), not exact pixel values.
-    const double pitch = std::acos(std::clamp(shrink, 0.0, 1.0)) * 180.0 / M_PI;
-    transform.jumpTo(CameraOptions().withCenter(LatLng{0.0, 0.0}).withZoom(0.0).withPitch(pitch));
+    // Zoom 4 gives ~2 pixels per tile unit so the glyph spacing (~22 tile units) is well-resolved.
+    transform.jumpTo(CameraOptions().withCenter(LatLng{0.0, 0.0}).withZoom(4.0).withPitch(pitchDeg));
     return transform.getState();
 }
 
-PlacementResult place(const TransformState& state, const float turnLimit, std::size_t* vertices = nullptr) {
+struct PlaceResult {
+    PlacementResult result;
+    float maxBendDeg; // the measured on-screen bend in degrees (from labelPlaneTurn)
+    std::size_t vertices;
+};
+
+PlaceResult place(const TransformState& state, const float turnLimit) {
     const PlacedSymbol symbol = labelAcrossTheBend();
     const UnwrappedTileID tileID(0, 0, 0);
     const TileProjector tileProjector(state, tileID);
     const float pixelsToTileUnits = tileID.pixelsToTileUnits(1.0f, static_cast<float>(state.getZoom()));
-    const LabelPlaneProjector labelPlane(tileProjector, true /*pitchWithMap*/, false /*rotateWithMap*/, pixelsToTileUnits);
+    // pitchWithMap = false: viewport-facing labels feel perspective foreshortening.
+    const LabelPlaneProjector labelPlane(tileProjector, false /*pitchWithMap*/, false /*rotateWithMap*/, pixelsToTileUnits);
     LineProjectionCache projections;
     projections.reset(symbol.line.size());
     const auto projectedAnchor = labelPlane.project(symbol.anchorPoint);
     const Point<float> anchorPoint{static_cast<float>(projectedAnchor.point.x),
                                    static_cast<float>(projectedAnchor.point.y)};
     SymbolBucket::DynamicAttributeVector dynamicVertexArray;
-    const PlacementResult result = placeGlyphsAlongLine(symbol,
-                                                        24.0f,
-                                                        false,
-                                                        false,
-                                                        labelPlane,
-                                                        projections,
-                                                        dynamicVertexArray,
-                                                        anchorPoint,
-                                                        1.0f,
-                                                        nullptr,
-                                                        turnLimit);
-    if (vertices) *vertices = dynamicVertexArray.elements();
-    return result;
+    const PlacementResult pr = placeGlyphsAlongLine(symbol,
+                                                     24.0f,
+                                                     false,
+                                                     false,
+                                                     labelPlane,
+                                                     projections,
+                                                     dynamicVertexArray,
+                                                     anchorPoint,
+                                                     1.0f,
+                                                     nullptr,
+                                                     turnLimit);
+
+    // Measure the on-screen bend if glyphs were placed.
+    float maxBendDeg = 0.0f;
+    if (pr == PlacementResult::OK && dynamicVertexArray.elements() > 0) {
+        std::vector<PlacedGlyph> placed;
+        for (std::size_t i = 0; i < dynamicVertexArray.elements(); ++i) {
+            const auto& v = dynamicVertexArray.at(i);
+            placed.emplace_back(Point<float>{v.a1[0], v.a1[1]},
+                                v.a1[2], std::nullopt);
+        }
+        maxBendDeg = labelPlaneTurn(placed) * 180.0f / std::numbers::pi_v<float>;
+    }
+
+    return {pr, maxBendDeg, dynamicVertexArray.elements()};
 }
 
 } // namespace
@@ -108,46 +127,58 @@ TEST(SymbolProjection, TheTurnOfALabelIsItsLargestOverThreeGlyphsInARow) {
 }
 
 TEST(SymbolProjection, ALabelThatFoldsOnThePitchedScreenIsLeftOut) {
+    // The 60° geometric bend grows with camera pitch (y-foreshortening).
+    // maxAngle = 45° → 2× fold limit = 90°. The bend passes 90° at pitch ~55°.
     const float maxAngle = util::deg2radf(45.0f);
     const float limit = labelPlaneTurnLimit(maxAngle, false);
     EXPECT_FLOAT_EQ(2.0f * maxAngle, limit);
 
-    // From straight above the 20 degree bend is a 20 degree bend: the label is placed.
-    const auto flat = cameraWithShrink(1.0);
-    std::size_t vertices = 0;
-    EXPECT_EQ(PlacementResult::OK, place(flat, limit, &vertices));
-    EXPECT_GT(vertices, 0u);
+    // From straight above, the 60° geometric bend is ~60° on screen: well within limit.
+    const auto flat = cameraAtPitch(0.0);
+    auto r = place(flat, limit);
+    EXPECT_EQ(PlacementResult::OK, r.result);
+    EXPECT_GT(r.vertices, 0u);
+    EXPECT_NEAR(60.0f, r.maxBendDeg, 2.0f);
 
-    // At a pitch of ~60 degrees (shrink ≈ 0.5), the bend is exaggerated on screen but
-    // still within the 2×45 = 90 degree limit: the label is still placed.
-    const auto pitched60 = cameraWithShrink(0.5);
-    EXPECT_EQ(PlacementResult::OK, place(pitched60, limit, &vertices));
-    EXPECT_GT(vertices, 0u);
+    // At moderate pitch (45°), the bend is amplified to ~79° but stays within the 90° limit.
+    const auto pitched45 = cameraAtPitch(45.0);
+    r = place(pitched45, limit);
+    EXPECT_EQ(PlacementResult::OK, r.result);
+    EXPECT_GT(r.vertices, 0u);
+    EXPECT_NEAR(79.0f, r.maxBendDeg, 2.0f);
 
-    // At a steep pitch (shrink ≈ 0.1), the same bend exceeds the limit: the label folds.
-    const auto pitched84 = cameraWithShrink(0.1);
-    EXPECT_EQ(PlacementResult::Folded, place(pitched84, limit, &vertices));
-    EXPECT_EQ(0u, vertices);
+    // At steep pitch (60°), foreshortening amplifies the bend to ~98° — past the 90° limit.
+    const auto pitched60 = cameraAtPitch(60.0);
+    r = place(pitched60, limit);
+    EXPECT_EQ(PlacementResult::Folded, r.result);
+    EXPECT_EQ(0u, r.vertices);
 
-    // Without a limit (a label that pitches with the map) it is placed as before.
-    EXPECT_EQ(PlacementResult::OK, place(pitched84, std::numeric_limits<float>::infinity(), &vertices));
-    EXPECT_GT(vertices, 0u);
+    // Without a limit (infinite) it is placed regardless of pitch.
+    r = place(pitched60, std::numeric_limits<float>::infinity());
+    EXPECT_EQ(PlacementResult::OK, r.result);
+    EXPECT_GT(r.vertices, 0u);
+    EXPECT_NEAR(98.0f, r.maxBendDeg, 2.0f);
 }
 
 TEST(SymbolProjection, ALabelLeftOutComesBackOnlyWithinTheMaxAngle) {
-    const float maxAngle = util::deg2radf(45.0f);
+    // maxAngle = 85° → 2× initial limit = 170°, 1× left-out limit = 85°.
+    // At pitch 55° the bend is ~90° — exceeds 1× but not 2×.
+    const float maxAngle = util::deg2radf(85.0f);
     const float leftOutLimit = labelPlaneTurnLimit(maxAngle, true);
     EXPECT_FLOAT_EQ(maxAngle, leftOutLimit);
 
-    // At a moderate pitch the bend is visible but within the initial 2× limit.
-    // A label that was left out uses the stricter 1× limit and stays out.
-    const auto pitched73 = cameraWithShrink(0.3);
-    EXPECT_EQ(PlacementResult::OK, place(pitched73, labelPlaneTurnLimit(maxAngle, false)));
-    EXPECT_EQ(PlacementResult::Folded, place(pitched73, leftOutLimit));
+    // At pitch 55°, the bend (~90°) exceeds the stricter 1× = 85° limit but not 2× = 170°.
+    const auto pitched55 = cameraAtPitch(55.0);
+    auto r2x = place(pitched55, labelPlaneTurnLimit(maxAngle, false));
+    auto r1x = place(pitched55, leftOutLimit);
+    EXPECT_EQ(PlacementResult::OK, r2x.result);
+    EXPECT_EQ(PlacementResult::Folded, r1x.result);
 
-    // Back at a gentler pitch the bend is small enough for even the 1× limit.
-    const auto pitched60 = cameraWithShrink(0.5);
-    EXPECT_EQ(PlacementResult::OK, place(pitched60, leftOutLimit));
+    // Back at gentle pitch (30°), the bend (~67°) is within even the 1× = 85° limit.
+    const auto pitched30 = cameraAtPitch(30.0);
+    r1x = place(pitched30, leftOutLimit);
+    EXPECT_EQ(PlacementResult::OK, r1x.result);
+    EXPECT_NEAR(67.0f, r1x.maxBendDeg, 2.0f);
 }
 
 TEST(SymbolProjection, TheCameraIsAtRestAfterSeveralUpdatesWithTheSameMatrix) {

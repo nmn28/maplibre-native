@@ -132,11 +132,10 @@ private:
     std::pair<Point<float>, float> projectAndGetPerspectiveRatio(const mat4& posMatrix,
                                                                  const Point<float>& point,
                                                                  const SymbolElevationFn* getElevation) const;
-    Point<float> projectPoint(const mat4& posMatrix, const Point<float>& point) const;
     Point<float> projectPoint(const TileProjector&, const Point<float>& point, const SymbolElevationFn* getElevation = nullptr) const;
     Point<float> projectPoint(const mat4& posMatrix,
                               const Point<float>& point,
-                              const SymbolElevationFn* getElevation) const;
+                              const SymbolElevationFn* getElevation = nullptr) const;
     CollisionBoundaries getProjectedCollisionBoundaries(const mat4& posMatrix,
                                                         Point<float> shift,
                                                         float textPixelRatio,

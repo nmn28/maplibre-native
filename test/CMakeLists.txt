@@ -12,6 +12,8 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/api/recycle_map.cpp
     ${PROJECT_SOURCE_DIR}/test/geometry/dem_data.test.cpp
     ${PROJECT_SOURCE_DIR}/test/geometry/line_atlas.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
     ${PROJECT_SOURCE_DIR}/test/map/map.test.cpp
     ${PROJECT_SOURCE_DIR}/test/map/prefetch.test.cpp
     ${PROJECT_SOURCE_DIR}/test/map/transform.test.cpp
@@ -51,6 +53,7 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_horizon_haze.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_runtime_layer.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/shader_registry.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/layer_min_zoom_tiles.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_cache_policy.test.cpp
     ${PROJECT_SOURCE_DIR}/test/renderer/terrain_mesh_cover.test.cpp
@@ -89,7 +92,9 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/style/conversion/layer.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/light.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/padding.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/property_value.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/source_options.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/stringify.test.cpp
     ${PROJECT_SOURCE_DIR}/test/style/conversion/terrain.test.cpp
@@ -154,6 +159,7 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/util/run_loop.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/string.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/string_indexer.test.cpp
+    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/text_conversions.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/thread.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/thread_local.test.cpp
@@ -167,12 +173,6 @@ add_library(
     ${PROJECT_SOURCE_DIR}/test/util/tile_server_options.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/lru_cache.test.cpp
     ${PROJECT_SOURCE_DIR}/test/util/vectors.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 # MapSnapshotter uses headless backend that is rendering image on a background thread. QT / macOS adaptation for headless backend creates
@@ -183,12 +183,6 @@ if(NOT (MLN_WITH_QT AND CMAKE_SYSTEM_NAME STREQUAL Darwin))
         mbgl-test
         PRIVATE
             ${PROJECT_SOURCE_DIR}/platform/default/src/mln/map/map_snapshotter.cpp ${PROJECT_SOURCE_DIR}/test/map/map_snapshotter.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -207,12 +201,6 @@ if(MLN_WITH_OPENGL)
             ${PROJECT_SOURCE_DIR}/test/gl/resource_pool.test.cpp
             ${PROJECT_SOURCE_DIR}/test/renderer/backend_scope.test.cpp
             ${PROJECT_SOURCE_DIR}/test/util/offscreen_texture.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -222,12 +210,6 @@ if(MLN_WITH_METAL)
         mbgl-test
         PRIVATE
             ${PROJECT_SOURCE_DIR}/test/renderer/metal_renderable.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -239,12 +221,6 @@ if(MLN_WITH_VULKAN)
             ${PROJECT_SOURCE_DIR}/test/renderer/backend_scope.test.cpp
             ${PROJECT_SOURCE_DIR}/test/renderer/vulkan_acquire.test.cpp
             ${PROJECT_SOURCE_DIR}/test/util/offscreen_texture.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -257,36 +233,18 @@ else()
     target_sources(
         mbgl-test
         PRIVATE ${PROJECT_SOURCE_DIR}/test/src/mln/test/http_server.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
     set_source_files_properties(
         ${PROJECT_SOURCE_DIR}/test/src/mln/test/http_server.cpp
         PROPERTIES
         COMPILE_FLAGS
         $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wno-shadow>
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
     set_source_files_properties(
         ${PROJECT_SOURCE_DIR}/test/src/mln/test/http_server.cpp
         PROPERTIES
         COMPILE_OPTIONS
         $<$<STREQUAL:${CMAKE_SYSTEM_NAME},iOS>:-Wno-shorten-64-to-32>
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -299,34 +257,16 @@ endif()
 target_compile_definitions(
     mbgl-test
     PRIVATE TEST_HAS_SERVER=${MLN_TEST_HAS_TEST_SERVER} CI_BUILD=${MLN_TEST_BUILD_ON_CI}
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 target_include_directories(
     mbgl-test
     PRIVATE ${PROJECT_SOURCE_DIR}/platform/default/include ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/test/src
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 target_include_directories(
     mbgl-test
     PUBLIC ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/test/include
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 include(${PROJECT_SOURCE_DIR}/vendor/cpp-httplib.cmake)
@@ -339,12 +279,6 @@ if(MLN_WITH_PLUGINS)
         plugin/property_binding.test.cpp
         plugin/registry.test.cpp
         plugin/rendering.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -355,12 +289,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL Darwin)
         ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -376,36 +304,18 @@ target_link_libraries(
         mbgl-compiler-options
         mbgl-vendor-cpp-httplib
     PUBLIC mbgl-core
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 target_link_libraries(
     mbgl-test
     PUBLIC mbgl-vendor-googletest
     $<$<AND:$<PLATFORM_ID:Windows>,$<BOOL:MINGW>>:psapi>
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
 )
 
 if(WIN32)
     target_compile_definitions(
         mbgl-test
         PRIVATE MBGL_BUILDING_LIB
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()
 
@@ -419,11 +329,5 @@ if (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL Linux OR MLN_WITH_WEBGPU)
     target_compile_definitions(
         mbgl-test
         PRIVATE USE_CPP_TEST_SERVER
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_generator.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/gfx/fill_large_mesh_arrays.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/renderer/sky_pass.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/projection.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/style/conversion/sky.test.cpp
-    ${PROJECT_SOURCE_DIR}/test/util/subdivision.test.cpp
     )
 endif()

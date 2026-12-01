@@ -964,6 +964,11 @@ TileCoordinate TransformState::screenCoordinateToTileCoordinate(const ScreenCoor
     return {.p = {p.x, p.y}, .z = static_cast<double>(atZoom)};
 }
 
+TileCoordinate TransformState::mercatorScreenCoordinateToTileCoordinate(const ScreenCoordinate& point,
+                                                                        uint8_t atZoom) const {
+    return screenCoordinateToTileCoordinate(point, atZoom, 0);
+}
+
 LatLng TransformState::screenCoordinateToLatLng(const ScreenCoordinate& point, LatLng::WrapMode wrapMode) const {
     if (isGlobeRendering() && !size.isEmpty()) {
         return VerticalPerspectiveProjection::screenCoordinateToLatLng(*this, point, wrapMode);
