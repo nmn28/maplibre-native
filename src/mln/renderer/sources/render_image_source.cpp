@@ -282,8 +282,14 @@ void RenderImageSource::update(Immutable<style::Source::Impl> baseImpl_,
     }
     if (!bucket) {
         bucket = std::make_shared<RasterBucket>(image);
-    } else if (image != bucket->image) {
-        bucket->setImage(image);
+    } else {
+        // The bucket keeps its ID when only the corners move, so say that what it draws changed.
+        if (geomCoords != meshCorners) {
+            bucket->markContentChanged();
+        }
+        if (image != bucket->image) {
+            bucket->setImage(image);
+        }
     }
 
     // The globe bends the quad over the sphere with the tile mesh granularity of its tile, like GL JS.

@@ -4,6 +4,7 @@
 #include <mln/renderer/render_tile.hpp>
 #include <mln/renderer/render_tree.hpp>
 #include <mln/style/sources/image_source_impl.hpp>
+#include <mln/util/geometry.hpp>
 
 namespace mln {
 
