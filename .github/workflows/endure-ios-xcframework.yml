@@ -6,21 +6,41 @@ on:
       build_sha:
         type: string
         required: true
-        description: "Commit SHA to build (default: HEAD of main)"
+        description: "Commit SHA to build"
 
 jobs:
   build:
     name: Build Metal XCFramework
     runs-on: macos-15
     timeout-minutes: 120
+    env:
+      SHORT_SHA: ""
+      TAG: ""
     defaults:
       run:
         working-directory: platform/ios
         shell: bash
     steps:
+      - name: Compute tag
+        run: |
+          SHORT=$(echo "${{ inputs.build_sha }}" | cut -c1-8)
+          echo "SHORT_SHA=$SHORT" >> "$GITHUB_ENV"
+          echo "TAG=endure-metal-$SHORT" >> "$GITHUB_ENV"
+        working-directory: .
+
+      - name: Check tag does not exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Delete it or use a different SHA."
+            exit 1
+          fi
+        working-directory: .
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.build_sha || github.sha }}
+          ref: ${{ inputs.build_sha }}
           submodules: recursive
           fetch-depth: 0
 
@@ -32,8 +52,43 @@ jobs:
             --objc_enable_binary_stripping \
             --apple_generate_dsym \
             "//platform/ios:MapLibre.dynamic" \
-            --embed_label=endure_metal_$(echo "${{ inputs.build_sha || github.sha }}" | cut -c1-8)
+            --embed_label=endure_metal_${SHORT_SHA}
           echo "xcframework=$(bazel info --compilation_mode=opt bazel-bin)/platform/ios/MapLibre.dynamic.xcframework.zip" >> "$GITHUB_ENV"
+
+      - name: Verify Metal renderer
+        run: |
+          # Unzip to temp for inspection
+          TMPDIR=$(mktemp -d)
+          unzip -q "$xcframework" -d "$TMPDIR"
+
+          # Check MLNDefines.h contains Metal define
+          DEFINES=$(find "$TMPDIR" -name 'MLNDefines.h' -print -quit)
+          if [ -z "$DEFINES" ]; then
+            echo "::error::MLNDefines.h not found in xcframework"
+            exit 1
+          fi
+          echo "--- MLNDefines.h ---"
+          cat "$DEFINES"
+          if ! grep -q 'MLN_RENDER_BACKEND_METAL' "$DEFINES"; then
+            echo "::error::MLN_RENDER_BACKEND_METAL not defined in MLNDefines.h"
+            exit 1
+          fi
+
+          # Check no OpenGLES linkage
+          BINARY=$(find "$TMPDIR" -name 'MapLibre' -type f | head -1)
+          if [ -n "$BINARY" ]; then
+            echo "--- otool -L ---"
+            otool -L "$BINARY" | head -30
+            if otool -L "$BINARY" | grep -qi 'OpenGLES'; then
+              echo "::error::Binary links OpenGLES — Metal build failed"
+              exit 1
+            fi
+            echo "✓ No OpenGLES linkage"
+          fi
+
+          echo "✓ Metal renderer verified"
+          rm -rf "$TMPDIR"
+        working-directory: .
 
       - name: Package
         run: |
@@ -54,17 +109,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="endure-metal-$(echo "${{ inputs.build_sha || github.sha }}" | cut -c1-8)"
           gh release create "$TAG" \
             --title "Endure Metal XCFramework ($TAG)" \
-            --notes "Metal renderer build from ${{ inputs.build_sha || github.sha }}
+            --notes "Metal renderer build from ${{ inputs.build_sha }}
           SHA-256: ${{ steps.checksum.outputs.sha256 }}" \
             MapLibre.dynamic.xcframework.zip
         working-directory: .
 
       - name: Print distribution update
         run: |
-          TAG="endure-metal-$(echo "${{ inputs.build_sha || github.sha }}" | cut -c1-8)"
           echo "::notice::Update Package.swift with:"
           echo "  url: https://github.com/nmn28/maplibre-native/releases/download/$TAG/MapLibre.dynamic.xcframework.zip"
           echo "  checksum: ${{ steps.checksum.outputs.sha256 }}"
