@@ -8,6 +8,9 @@ on:
         required: true
         description: "Commit SHA to build"
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Metal XCFramework
