@@ -23,6 +23,10 @@
 #include <mln/gl/context.hpp>
 #include <mln/gl/texture_2d_array.hpp>
 #include <mln/gl/drawable_gl.hpp> // gl::DrawableGL::setArrayTexture for the instanced depth DEM
+#elif MLN_RENDER_BACKEND_METAL
+#include <mln/mtl/context.hpp>
+#include <mln/mtl/texture_2d_array.hpp>
+#include <mln/mtl/drawable.hpp> // mtl::Drawable::setArrayTexture for the instanced depth DEM
 #endif
 #include <mln/gfx/context.hpp>
 #include <mln/gfx/renderable.hpp>
@@ -727,13 +731,13 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
     // unrelated to it gets none. The DEM source's cover is not capped where the mesh is, so it
     // holds such tiles.
     ++demUpdateCounter;
-#if MLN_RENDER_BACKEND_OPENGL
-    // This frame's DEM data by tile, for packing a tile into the GL array once a mesh tile binds it
+#if MLN_TERRAIN_INSTANCED_DEPTH
+    // This frame's DEM data by tile, for packing a tile into the Texture2DArray once a mesh tile binds it
     std::unordered_map<UnwrappedTileID, const DEMData*> frameDEMData;
 #endif
     for (const auto& loaded : loadedDEMTiles(demSource)) {
         const DEMData* demData = loaded.data;
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
         frameDEMData.emplace(loaded.id, demData);
 #endif
         {
@@ -755,6 +759,8 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
 #if MLN_RENDER_BACKEND_OPENGL
                     // OpenGL uploads at once; Metal does it when the texture is next bound
                     existing->second.texture->upload();
+#endif
+#if MLN_TERRAIN_INSTANCED_DEPTH
                     // A tile already packed into the array is packed again; one not yet bound is
                     // packed from this frame's data when it is
                     if (demArrayLayer.contains(loaded.id)) {
@@ -791,11 +797,11 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             }) > 0) {
             depthDirty = true;
         }
-#if !MLN_RENDER_BACKEND_OPENGL
+#if !MLN_TERRAIN_INSTANCED_DEPTH
         // A drawable dropped from one group alone, for any reason, leaves the two groups listing different
         // tiles, and the shared drawable buffer needs the same tiles in the same order (see
-        // TerrainLayerTweaker), so start both over. OpenGL is left out: its depth group is one instanced
-        // drawable, so its count never matches the terrain group's.
+        // TerrainLayerTweaker), so start both over. Instanced-depth backends (OpenGL, Metal) are left out:
+        // their depth group is one instanced drawable, so its count never matches the terrain group's.
         if (lg->getDrawableCount() != depthLg->getDrawableCount()) {
             lg->clearDrawables();
             depthLg->clearDrawables();
@@ -807,6 +813,9 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
     for (auto it = tilesWithDrawables.begin(); it != tilesWithDrawables.end();) {
         if (!currentTiles.contains(it->first)) {
             drawableDemCoords.erase(it->first);
+#if MLN_TERRAIN_INSTANCED_DEPTH
+            drawableDemLayer.erase(it->first);
+#endif
             it = tilesWithDrawables.erase(it);
         } else {
             ++it;
@@ -819,7 +828,7 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
         if (relatedToMesh(it->first)) {
             it = std::next(it);
         } else {
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
             freeDEMArrayLayer(it->first);
 #endif
             it = demTextures.erase(it);
@@ -845,7 +854,7 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             if (demTextures.size() <= maxDEMTextures) {
                 break;
             }
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
             freeDEMArrayLayer(id);
 #endif
             demTextures.erase(id);
@@ -951,7 +960,7 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             tilesWithDrawables.erase(existing);
         }
         drawableDemCoords[tileID] = demCoords;
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
         {
             float layer = -1.0f;
             if (demTileUsed) {
@@ -982,8 +991,8 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
             lg->addDrawable(std::move(drawable));
             binding.drapeTexture = renderTarget->getTexture();
             tilesWithDrawables[tileID] = binding;
-#if !MLN_RENDER_BACKEND_OPENGL
-            // Non-GL backends: one depth drawable per tile (no instancing path there).
+#if !MLN_TERRAIN_INSTANCED_DEPTH
+            // Backends without instanced depth: one depth drawable per tile.
             if (depthLg) {
                 if (auto depthDrawable = createDrawableForTile(
                         context, shaders, tileID, demTexture, nullptr, /*depthPass=*/true)) {
@@ -1001,10 +1010,10 @@ void RenderTerrain::update(RenderOrchestrator& orchestrator,
         logAboveGroundMargin(state);
     }
 
-#if MLN_RENDER_BACKEND_OPENGL
-    // GL: collect the per-instance (tile, dem_coords, dem_layer) list for the whole mesh tile
-    // set and rebuild the single instanced depth drawable only when that set changes (its
-    // transforms refresh every frame in updateInstancedDepthUBO). Tiles without a packed DEM
+#if MLN_TERRAIN_INSTANCED_DEPTH
+    // OpenGL + Metal: collect the per-instance (tile, dem_coords, dem_layer) list for the whole
+    // mesh tile set and rebuild the single instanced depth drawable only when that set changes
+    // (its transforms refresh every frame in updateInstancedDepthUBO). Tiles without a packed DEM
     // array layer (-1) are skipped - they briefly miss depth occlusion, the same tolerance the
     // old ancestor/placeholder fallback had.
     {
@@ -1397,15 +1406,10 @@ void RenderTerrain::renderDepth(RenderOrchestrator& orchestrator,
         return;
     }
 
-#if MLN_RENDER_BACKEND_OPENGL
-    // Instanced depth pass: refresh the per-instance UBO array (camera-dependent transforms)
-    // and bind the packed DEM array to the unit the shader's u_dem_array sampler expects. The
-    // instanced drawable carries no gfx textures, so nothing else touches this unit during the
-    // depth render. (Bind integration is the main on-device shakeout item - Texture2DArray is
-    // GL-only and outside the gfx texture abstraction.)
+#if MLN_TERRAIN_INSTANCED_DEPTH
+    // Instanced depth pass: refresh the per-instance UBO array (camera-dependent transforms).
+    // The DEM array is bound by the instanced drawable itself (setArrayTexture -> bindTextures).
     updateInstancedDepthUBO(parameters);
-    // The DEM array is bound by the instanced drawable itself (DrawableGL::setArrayTexture ->
-    // bindTextures), so no manual bind here.
 #endif
     depthRenderTarget->render(orchestrator, renderTree, parameters);
     parameters.context.renderingStats().numDepthPasses++;
@@ -1625,11 +1629,23 @@ void RenderTerrain::generateMesh(gfx::Context& /*context*/) {
         }
     }
 
+    const size_t vCount = vertices.size() / 4;
+    auto sharedVerts = std::make_shared<gfx::VertexVector<TerrainMesh::Vertex>>();
+    sharedVerts->reserve(vCount);
+    for (size_t i = 0; i < vCount; ++i) {
+        sharedVerts->emplace_back(TerrainMesh::Vertex{{vertices[i * 4 + 0],
+                                                       vertices[i * 4 + 1],
+                                                       vertices[i * 4 + 2],
+                                                       vertices[i * 4 + 3]}});
+    }
+    sharedVerts->release();
+
     mesh = TerrainMesh{.vertexBuffer = nullptr, // created when building the drawable
                        .indexBuffer = nullptr,  // created when building the drawable
-                       .vertexCount = vertices.size() / 4,
+                       .vertexCount = vCount,
                        .indexCount = indices.size(),
                        .vertices = std::move(vertices),
+                       .sharedVertices = std::move(sharedVerts),
                        .indices = std::make_shared<gfx::IndexVectorBase>(std::move(indices))};
     // The topology never changes. Drop its CPU copy after the first GPU upload.
     // The uploaded buffer belongs to that renderer's context: this mesh must be dropped
@@ -1733,10 +1749,23 @@ std::unique_ptr<gfx::Drawable> RenderTerrain::createDrawableForTile(gfx::Context
         builder->setIs3D(true);
     }
 
-    // Set vertex data - copy vertices to raw buffer
-    std::vector<uint8_t> vertexData(terrainMesh.vertices.size() * sizeof(int16_t));
-    std::memcpy(vertexData.data(), terrainMesh.vertices.data(), vertexData.size());
-    builder->setRawVertices(std::move(vertexData), terrainMesh.vertexCount, gfx::AttributeDataType::Short4);
+    // Share the single uploaded GPU vertex buffer across all terrain tiles (zero per-tile 136 KB copy).
+    if (terrainMesh.sharedVertices) {
+        auto vertexAttrs = context.createVertexAttributeArray();
+        if (const auto& attr = vertexAttrs->set(shaders::idTerrainPosVertexAttribute)) {
+            attr->setSharedRawData(terrainMesh.sharedVertices,
+                                   /*offset=*/0,
+                                   /*vertexOffset=*/0,
+                                   sizeof(TerrainMesh::Vertex),
+                                   gfx::AttributeDataType::Short4);
+        }
+        builder->setRawVertices({}, terrainMesh.vertexCount, gfx::AttributeDataType::Short4);
+        builder->setVertexAttributes(std::move(vertexAttrs));
+    } else {
+        std::vector<uint8_t> vertexData(terrainMesh.vertices.size() * sizeof(int16_t));
+        std::memcpy(vertexData.data(), terrainMesh.vertices.data(), vertexData.size());
+        builder->setRawVertices(std::move(vertexData), terrainMesh.vertexCount, gfx::AttributeDataType::Short4);
+    }
 
     // Set index data and segments
     // Create a single segment covering the entire terrain mesh
@@ -1797,14 +1826,18 @@ void RenderTerrain::deactivate(UniqueChangeRequestVec& changes) {
     activateLayerGroup(false, changes);
 }
 
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
 void RenderTerrain::packDEMArrayLayer(gfx::Context& context, const UnwrappedTileID& id, const DEMData& demData) {
     const auto& imagePtr = demData.getImagePtr();
     if (!imagePtr || imagePtr->size.isEmpty()) {
         return;
     }
     if (!demTextureArray) {
+#if MLN_RENDER_BACKEND_METAL
+        demTextureArray = std::make_unique<mtl::Texture2DArray>(static_cast<mtl::Context&>(context));
+#else
         demTextureArray = std::make_unique<gl::Texture2DArray>(static_cast<gl::Context&>(context));
+#endif
     }
     // All DEM tiles from one source share a size, so this allocates once and no-ops after.
     demTextureArray->allocate(imagePtr->size, maxDEMArrayLayers);
@@ -1836,10 +1869,8 @@ void RenderTerrain::freeDEMArrayLayer(const UnwrappedTileID& id) {
 }
 
 // Build the single instanced depth drawable covering the current depthInstances: the shared
-// depth mesh drawn N times, with a_instance = [0..N-1] selecting each tile's slot in the
-// TerrainDepthInstanceUBO array (filled per frame in updateInstancedDepthUBO). No tile id is
-// set, so the terrain tweaker skips it; no gfx textures, since the DEM array is bound manually
-// in renderDepth. Called only when the tile set changes.
+// depth mesh drawn N times, selecting each tile's slot in the TerrainDepthInstanceUBO array
+// (filled per frame in updateInstancedDepthUBO). Called only when the tile set changes.
 void RenderTerrain::rebuildInstancedDepthDrawable(gfx::Context& context, gfx::ShaderRegistry& shaders) {
     auto* depthLg = static_cast<LayerGroup*>(depthLayerGroup.get());
     if (!depthLg) {
@@ -1852,7 +1883,7 @@ void RenderTerrain::rebuildInstancedDepthDrawable(gfx::Context& context, gfx::Sh
     }
 
     const auto& depthMeshRef = getDepthMesh(context);
-    if (depthMeshRef.vertices.empty() || depthMeshRef.indexCount == 0) {
+    if ((!depthMeshRef.sharedVertices && depthMeshRef.vertices.empty()) || depthMeshRef.indexCount == 0) {
         return;
     }
     auto shader = context.getGenericShader(shaders, "TerrainDepthShader");
@@ -1870,14 +1901,33 @@ void RenderTerrain::rebuildInstancedDepthDrawable(gfx::Context& context, gfx::Sh
     builder->setEnableDepth(true);
     builder->setIs3D(true);
 
-    std::vector<uint8_t> vtx(depthMeshRef.vertices.size() * sizeof(int16_t));
-    std::memcpy(vtx.data(), depthMeshRef.vertices.data(), vtx.size());
-    builder->setRawVertices(std::move(vtx), depthMeshRef.vertexCount, gfx::AttributeDataType::Short4);
+    if (depthMeshRef.sharedVertices) {
+        auto vertexAttrs = context.createVertexAttributeArray();
+        if (const auto& attr = vertexAttrs->set(shaders::idTerrainPosVertexAttribute)) {
+            attr->setSharedRawData(depthMeshRef.sharedVertices,
+                                   /*offset=*/0,
+                                   /*vertexOffset=*/0,
+                                   sizeof(TerrainMesh::Vertex),
+                                   gfx::AttributeDataType::Short4);
+        }
+        builder->setRawVertices({}, depthMeshRef.vertexCount, gfx::AttributeDataType::Short4);
+        builder->setVertexAttributes(std::move(vertexAttrs));
+    } else {
+        std::vector<uint8_t> vtx(depthMeshRef.vertices.size() * sizeof(int16_t));
+        std::memcpy(vtx.data(), depthMeshRef.vertices.data(), vtx.size());
+        builder->setRawVertices(std::move(vtx), depthMeshRef.vertexCount, gfx::AttributeDataType::Short4);
+    }
 
     SegmentVector segs;
+#if MLN_RENDER_BACKEND_METAL
+    // Metal passes mlSegment.instanceCount straight to drawIndexedPrimitives (no dummy instance attr needed).
+    segs.emplace_back(0, 0, depthMeshRef.vertexCount, depthMeshRef.indexCount, /*baseInstance=*/0, /*instanceCount=*/n);
+#else
     segs.emplace_back(0, 0, depthMeshRef.vertexCount, depthMeshRef.indexCount);
+#endif
     builder->setSegments(gfx::Triangles(), depthMeshRef.indices, segs.data(), segs.size());
 
+#if MLN_RENDER_BACKEND_OPENGL
     // Per-instance index attribute (divisor 1). Its element count is the instance count the
     // GL backend draws (drawInstanced uses instanceAttrs->getMinCount()).
     auto instAttrs = context.createVertexAttributeArray();
@@ -1887,14 +1937,20 @@ void RenderTerrain::rebuildInstancedDepthDrawable(gfx::Context& context, gfx::Sh
         }
     }
     builder->setInstanceAttributes(std::move(instAttrs));
+#endif
 
     builder->flush(context);
     auto drawables = builder->clearDrawables();
     if (!drawables.empty()) {
+#if MLN_RENDER_BACKEND_METAL
+        static_cast<mtl::Drawable&>(*drawables[0])
+            .setArrayTexture(demTextureArray.get(), shaders::idTerrainDEMArrayTexture);
+#else
         // Bind the packed DEM array as u_dem_array (slot idTerrainDEMArrayTexture); DrawableGL
         // binds it in bindTextures() with the program active, using the shader sampler location.
         static_cast<gl::DrawableGL&>(*drawables[0])
             .setArrayTexture(demTextureArray.get(), shaders::idTerrainDEMArrayTexture);
+#endif
         depthLg->addDrawable(std::move(drawables[0]));
     }
 }

@@ -10,6 +10,7 @@
 #include <mln/mtl/renderable_resource.hpp>
 #include <mln/mtl/renderer_backend.hpp>
 #include <mln/mtl/texture2d.hpp>
+#include <mln/mtl/texture_2d_array.hpp>
 #include <mln/mtl/upload_pass.hpp>
 #include <mln/mtl/uniform_buffer.hpp>
 #include <mln/mtl/vertex_buffer_resource.hpp>
@@ -205,15 +206,17 @@ void Drawable::draw(PaintParameters& parameters) const {
     bindTextures(renderPass);
     impl->uniformBuffers.bind(renderPass);
 
-    if (!impl->indexes->getBuffer() || impl->indexes->getDirty()) {
-        assert(!"Index buffer not uploaded");
-        return;
-    }
-
-    const auto* indexBuffer = getMetalBuffer(impl->indexes);
-    if (!indexBuffer || impl->indexes->getDirty()) {
-        assert(!"Index buffer not uploaded");
-        return;
+    const MTL::Buffer* indexBuffer = nullptr;
+    if (impl->indexes) {
+        if (!impl->indexes->getBuffer() || impl->indexes->getDirty()) {
+            assert(!"Index buffer not uploaded");
+            return;
+        }
+        indexBuffer = getMetalBuffer(impl->indexes);
+        if (!indexBuffer || impl->indexes->getDirty()) {
+            assert(!"Index buffer not uploaded");
+            return;
+        }
     }
 
     if (!impl->vertexDesc) {
@@ -272,7 +275,7 @@ void Drawable::draw(PaintParameters& parameters) const {
     for (const auto& seg_ : impl->segments) {
         const auto& segment = static_cast<DrawSegment&>(*seg_);
         const auto& mlSegment = segment.getSegment();
-        if (mlSegment.indexLength > 0) {
+        if (indexBuffer && mlSegment.indexLength > 0) {
             const auto& mode = segment.getMode();
 
             const auto primitiveType = getPrimitiveType(mode.type);
@@ -289,20 +292,6 @@ void Drawable::draw(PaintParameters& parameters) const {
             const auto* indexes = static_cast<const std::uint16_t*>(const_cast<MTL::Buffer*>(indexBuffer)->contents());
             const auto maxIndex = *std::max_element(indexes + mlSegment.indexOffset,
                                                     indexes + mlSegment.indexOffset + mlSegment.indexLength);
-
-            // Uncomment for a detailed accounting of each draw call
-            // Log::Warning(Event::General,
-            //             util::toString(getID()) + "/" + getName() +
-            //             " => " + util::toString(mlSegment.indexLength) +
-            //             " idxs @ " + util::toString(mlSegment.indexOffset) +
-            //             " (=" + util::toString(mlSegment.indexLength + mlSegment.indexOffset) +
-            //             " of " + util::toString(indexBufferLength) +
-            //             ") max index " + util::toString(maxIndex) +
-            //             " on base vertex " + util::toString(baseVertex) +
-            //             " (" + util::toString(baseVertex + maxIndex) +
-            //             " of " + util::toString(impl->vertexCount) +
-            //             ") indexBuf=" + util::toString((uint64_t)indexBuffer) +
-            //             "/" + util::toString(indexBuffer->gpuAddress()));
 
             assert(mlSegment.indexOffset + mlSegment.indexLength <= indexBufferLength);
             assert(static_cast<std::size_t>(maxIndex) < mlSegment.vertexLength);
@@ -324,6 +313,24 @@ void Drawable::draw(PaintParameters& parameters) const {
 
             context.renderingStats().numDrawCalls++;
             context.renderingStats().totalDrawCalls++;
+        } else if (!indexBuffer && mlSegment.vertexLength > 0) {
+            const auto& mode = segment.getMode();
+            const auto primitiveType = getPrimitiveType(mode.type);
+            const NS::UInteger vertexStart = static_cast<NS::UInteger>(mlSegment.vertexOffset);
+            const NS::UInteger vertexCount = static_cast<NS::UInteger>(mlSegment.vertexLength);
+            const NS::UInteger instanceCount = std::max<NS::UInteger>(1, mlSegment.instanceCount);
+            const NS::UInteger baseInstance = static_cast<NS::UInteger>(mlSegment.baseInstance);
+
+            if ((instanceCount > 1 || baseInstance > 0) && context.getBackend().isBaseVertexInstanceDrawingSupported()) {
+                encoder->drawPrimitives(primitiveType, vertexStart, vertexCount, instanceCount, baseInstance);
+            } else if (instanceCount > 1) {
+                encoder->drawPrimitives(primitiveType, vertexStart, vertexCount, instanceCount);
+            } else {
+                encoder->drawPrimitives(primitiveType, vertexStart, vertexCount);
+            }
+
+            context.renderingStats().numDrawCalls++;
+            context.renderingStats().totalDrawCalls++;
         }
     }
 
@@ -332,7 +339,7 @@ void Drawable::draw(PaintParameters& parameters) const {
 }
 
 void Drawable::setIndexData(gfx::IndexVectorBasePtr indexes, std::vector<UniqueDrawSegment> segments) {
-    assert(indexes && indexes->elements());
+    assert((indexes && indexes->elements()) || !segments.empty());
     impl->indexes = std::move(indexes);
     impl->segments = std::move(segments);
 }
@@ -423,10 +430,20 @@ void Drawable::bindInstanceAttributes(RenderPass& renderPass) const {
     }
 }
 
+void Drawable::setArrayTexture(Texture2DArray* tex, size_t id) {
+    if (id < impl->arrayTextures.size()) {
+        impl->arrayTextures[id] = tex;
+    }
+}
+
 void Drawable::bindTextures(RenderPass& renderPass) const {
     for (size_t id = 0; id < shaders::maxTextureCountPerShader; id++) {
         const auto location = shader->getSamplerLocation(id);
         if (!location) {
+            continue;
+        }
+        if (id < impl->arrayTextures.size() && impl->arrayTextures[id]) {
+            impl->arrayTextures[id]->bind(renderPass, static_cast<int32_t>(*location));
             continue;
         }
         // A sampler the shader declares but this drawable leaves empty, such as the terrain DEM and
@@ -445,6 +462,10 @@ void Drawable::unbindTextures(RenderPass& renderPass) const noexcept {
     for (size_t id = 0; id < shaders::maxTextureCountPerShader; id++) {
         const auto location = shader->getSamplerLocation(id);
         if (!location) {
+            continue;
+        }
+        if (id < impl->arrayTextures.size() && impl->arrayTextures[id]) {
+            impl->arrayTextures[id]->unbind(renderPass, static_cast<int32_t>(*location));
             continue;
         }
         const auto& texture = id < textures.size() && textures[id]
@@ -546,24 +567,28 @@ void Drawable::upload(gfx::UploadPass& uploadPass_) {
     auto& context = static_cast<Context&>(contextBase);
     constexpr auto usage = gfx::BufferUsageType::StaticDraw;
 
-    // We need either raw index data or a buffer already created from them.
-    // We can have a buffer and no indexes, but only if it's not marked dirty.
-    if (!impl->indexes || (impl->indexes->empty() && (!impl->indexes->getBuffer() || impl->indexes->getDirty()))) {
-        assert(!"Missing index data");
+    // Upload index buffer when present (non-indexed vertex-pulling drawables omit indexes).
+    if (impl->indexes) {
+        if (impl->indexes->empty() && (!impl->indexes->getBuffer() || impl->indexes->getDirty())) {
+            assert(!"Missing index data");
+            return;
+        }
+
+        if (!impl->indexes->getBuffer() || impl->indexes->getDirty()) {
+            // Create or update a buffer for the index data.  We don't update any
+            // existing buffer because it may still be in use by the previous frame.
+            auto indexBufferResource{uploadPass.createIndexBufferResource(
+                impl->indexes->data(), impl->indexes->bytes(), usage, /*persistent=*/false)};
+            auto indexBuffer = std::make_unique<gfx::IndexBuffer>(impl->indexes->elements(),
+                                                                  std::move(indexBufferResource));
+            auto buffer = std::make_unique<IndexBuffer>(std::move(indexBuffer));
+
+            impl->indexes->setBuffer(std::move(buffer));
+            impl->indexes->setDirty(false);
+        }
+    } else if (impl->segments.empty()) {
+        assert(!"Missing index data and segments");
         return;
-    }
-
-    if (!impl->indexes->getBuffer() || impl->indexes->getDirty()) {
-        // Create or update a buffer for the index data.  We don't update any
-        // existing buffer because it may still be in use by the previous frame.
-        auto indexBufferResource{uploadPass.createIndexBufferResource(
-            impl->indexes->data(), impl->indexes->bytes(), usage, /*persistent=*/false)};
-        auto indexBuffer = std::make_unique<gfx::IndexBuffer>(impl->indexes->elements(),
-                                                              std::move(indexBufferResource));
-        auto buffer = std::make_unique<IndexBuffer>(std::move(indexBuffer));
-
-        impl->indexes->setBuffer(std::move(buffer));
-        impl->indexes->setDirty(false);
     }
 
     const bool buildVertexAttribs = !impl->vertexDesc || !vertexAttributes || !attributeUpdateTime ||

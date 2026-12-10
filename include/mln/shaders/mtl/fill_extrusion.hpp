@@ -215,36 +215,42 @@ struct ShaderSource<BuiltIn::FillExtrusionInstancedShader, gfx::Backend::Type::M
     static constexpr auto vertexMainFunction = "vertexMain";
     static constexpr auto fragmentMainFunction = "fragmentMain";
 
-    static const std::array<AttributeInfo, 1> attributes;
-    static const std::array<AttributeInfo, 5> instanceAttributes;
+    static const std::array<AttributeInfo, 4> attributes;
+    static constexpr std::array<AttributeInfo, 0> instanceAttributes{};
     static const std::array<TextureInfo, 1> textures;
 
     static constexpr auto prelude = fillExtrusionShaderPrelude;
     static constexpr auto source = R"(
 
-struct VertexStage {
-    short2 pos [[attribute(0)]];
-
-#if !defined(HAS_UNIFORM_u_color)
-    float4 color [[attribute(3)]];
-#endif
-#if !defined(HAS_UNIFORM_u_base)
-    float2 base [[attribute(4)]];
-#endif
-#if !defined(HAS_UNIFORM_u_height)
-    float2 height [[attribute(5)]];
-#endif
-};
-
-// Aliases the 12-byte FillExtrusionLayoutVertex (shared vertex buffer used as
-// the instance buffer); centroid_pos is the polygon centroid for terrain
-// elevation. Keep the layout in sync with the C++ struct and the Vulkan
-// OutlineInstance.
+// Aliases the 12-byte FillExtrusionLayoutVertex pulled directly by vertex_id / 6
+// (avoids static-quad instancing overhead on Apple GPUs).
 struct OutlineInstance {
     short2 pos;
     ushort2 decimals_ed;
     short2 centroid_pos;
 };
+
+// Matches FillExtrusionPaintProperties order in InterleavedVertexBuffer.
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_pattern_to) || !defined(HAS_UNIFORM_u_pattern_from)
+#define HAS_DATA_VERTEX 1
+struct DataVertex {
+#if !defined(HAS_UNIFORM_u_base)
+    float base[2];
+#endif
+#if !defined(HAS_UNIFORM_u_color)
+    float color[4];
+#endif
+#if !defined(HAS_UNIFORM_u_height)
+    float height[2];
+#endif
+#if !defined(HAS_UNIFORM_u_pattern_to)
+    ushort pattern_to[4];
+#endif
+#if !defined(HAS_UNIFORM_u_pattern_from)
+    ushort pattern_from[4];
+#endif
+};
+#endif
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -256,16 +262,19 @@ struct FragmentOutput {
     //float depth [[depth(less)]]; // Write depth value if it's less than what's already there
 };
 
-FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
+FragmentStage vertex vertexMain(uint vertexID [[vertex_id]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const FillExtrusionDrawableUBO* drawableVector [[buffer(idFillExtrusionDrawableUBO)]],
                                 device const FillExtrusionPropsUBO& props [[buffer(idFillExtrusionPropsUBO)]],
-                                uint instanceID [[ instance_id ]],
-                                device const OutlineInstance* outline [[buffer(fillExtrusionUBOCount + 1)]],
+                                device const OutlineInstance* outline [[buffer(fillExtrusionUBOCount + 0)]],
+#if defined(HAS_DATA_VERTEX)
+                                device const DataVertex* data [[buffer(fillExtrusionUBOCount + 1)]],
+#endif
                                 texture2d<float, access::sample> demTexture [[texture(0)]],
                                 sampler demSampler [[sampler(0)]]) {
 
-    bool isDiscarded = glMod(float(outline[instanceID].decimals_ed.x), 2.0) > 0.0;
+    const uint wallIdx = vertexID / 6u;
+    const bool isDiscarded = (outline[wallIdx].decimals_ed.x & 1u) != 0u;
     if (isDiscarded) {
         return {
             .position = float4(0.0),
@@ -273,37 +282,43 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         };
     }
 
+    // Exact CCW triangle order from RenderStaticData::fillExtrusionVertices + fillExtrusionTriangleIndices
+    constexpr constant short2 kWallCorners[6] = {
+        short2(1, 0), short2(0, 0), short2(1, 1),
+        short2(1, 1), short2(0, 0), short2(0, 1),
+    };
+    const short2 corner = kWallCorners[vertexID % 6u];
+
     device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_base)
     auto base   = props.light_position_base.w;
 #else
-    auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    auto base   = max(unpack_mix_float(data[wallIdx].base, drawable.base_t), 0.0);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     auto height = props.height;
 #else
-    auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    auto height = max(unpack_mix_float(data[wallIdx].height, drawable.height_t), 0.0);
 #endif
 
     // Same rigid whole-building lift as the roof shader: elevation at the
-    // polygon centroid (from the aliased instance record), so walls and roof
-    // stay attached on a slope
-    const float ele = get_elevation(float2(outline[instanceID].centroid_pos), demTexture, demSampler,
+    // polygon centroid, so walls and roof stay attached on a slope
+    const float ele = get_elevation(float2(outline[wallIdx].centroid_pos), demTexture, demSampler,
                                     drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim,
                                     drawable.dem_exaggeration, drawable.dem_enabled);
     base += ele - (base > 0.0 ? 0.0 : 10.0) * drawable.dem_enabled;
     height += ele;
 
-    const float2 p1 = float2(outline[instanceID + 0].pos) + unpack_float(float(outline[instanceID + 0].decimals_ed.x / 2)) / 128.0;
-    const float2 p2 = float2(outline[instanceID + 1].pos) + unpack_float(float(outline[instanceID + 1].decimals_ed.x / 2)) / 128.0;
+    const float2 p1 = float2(outline[wallIdx + 0u].pos) + unpack_float(float(outline[wallIdx + 0u].decimals_ed.x / 2u)) / 128.0;
+    const float2 p2 = float2(outline[wallIdx + 1u].pos) + unpack_float(float(outline[wallIdx + 1u].decimals_ed.x / 2u)) / 128.0;
     const float2 edgevector = normalize(p2 - p1);
 
     const float3 normal = float3(-edgevector.y, edgevector.x, 0.0);
-    const float t = float(vertx.pos.y);
-    const float z = (t != 0.0) ? height : base;     // TODO: This would come out wrong on GL for negative values, check it...
+    const float t = float(corner.y);
+    const float z = (t != 0.0) ? height : base;
 
-    const float4 position = drawable.matrix * float4(vertx.pos.x == 0.0 ? p1 : p2, z, 1);
+    const float4 position = drawable.matrix * float4(corner.x == 0 ? p1 : p2, z, 1);
 
 #if defined(OVERDRAW_INSPECTOR)
     return {
@@ -315,7 +330,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 #if defined(HAS_UNIFORM_u_color)
     auto color = props.color;
 #else
-    auto color = unpack_mix_color(vertx.color, drawable.color_t);
+    auto color = unpack_mix_color(data[wallIdx].color, drawable.color_t);
 #endif
 
     // Relative luminance (how dark/bright is the surface color?)
@@ -572,39 +587,42 @@ struct ShaderSource<BuiltIn::FillExtrusionPatternInstancedShader, gfx::Backend::
     static constexpr auto vertexMainFunction = "vertexMain";
     static constexpr auto fragmentMainFunction = "fragmentMain";
 
-    static const std::array<AttributeInfo, 1> attributes;
-    static const std::array<AttributeInfo, 6> instanceAttributes;
+    static const std::array<AttributeInfo, 5> attributes;
+    static constexpr std::array<AttributeInfo, 0> instanceAttributes{};
     static const std::array<TextureInfo, 2> textures;
 
     static constexpr auto prelude = fillExtrusionShaderPrelude;
     static constexpr auto source = R"(
 
-struct VertexStage {
-    short2 pos [[attribute(0)]];
-
-#if !defined(HAS_UNIFORM_u_base)
-    float2 base [[attribute(3)]];
-#endif
-#if !defined(HAS_UNIFORM_u_height)
-    float2 height [[attribute(4)]];
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_from)
-    ushort4 pattern_from [[attribute(5)]];
-#endif
-#if !defined(HAS_UNIFORM_u_pattern_to)
-    ushort4 pattern_to [[attribute(6)]];
-#endif
-};
-
-// Aliases the 12-byte FillExtrusionLayoutVertex (shared vertex buffer used as
-// the instance buffer); centroid_pos is the polygon centroid for terrain
-// elevation. Keep the layout in sync with the C++ struct and the Vulkan
-// OutlineInstance.
+// Aliases the 12-byte FillExtrusionLayoutVertex pulled directly by vertex_id / 6
+// (avoids static-quad instancing overhead on Apple GPUs).
 struct OutlineInstance {
     short2 pos;
     ushort2 decimals_ed;
     short2 centroid_pos;
 };
+
+// Matches FillExtrusionPaintProperties order in InterleavedVertexBuffer.
+#if !defined(HAS_UNIFORM_u_base) || !defined(HAS_UNIFORM_u_color) || !defined(HAS_UNIFORM_u_height) || !defined(HAS_UNIFORM_u_pattern_to) || !defined(HAS_UNIFORM_u_pattern_from)
+#define HAS_DATA_VERTEX 1
+struct DataVertex {
+#if !defined(HAS_UNIFORM_u_base)
+    float base[2];
+#endif
+#if !defined(HAS_UNIFORM_u_color)
+    float color[4];
+#endif
+#if !defined(HAS_UNIFORM_u_height)
+    float height[2];
+#endif
+#if !defined(HAS_UNIFORM_u_pattern_to)
+    ushort pattern_to[4];
+#endif
+#if !defined(HAS_UNIFORM_u_pattern_from)
+    ushort pattern_from[4];
+#endif
+};
+#endif
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -625,18 +643,21 @@ struct FragmentOutput {
     //float depth [[depth(less)]]; // Write depth value if it's less than what's already there
 };
 
-FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
+FragmentStage vertex vertexMain(uint vertexID [[vertex_id]],
                                 device const GlobalPaintParamsUBO& paintParams [[buffer(idGlobalPaintParamsUBO)]],
                                 device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
                                 device const FillExtrusionDrawableUBO* drawableVector [[buffer(idFillExtrusionDrawableUBO)]],
                                 device const FillExtrusionTilePropsUBO* tilePropsVector [[buffer(idFillExtrusionTilePropsUBO)]],
                                 device const FillExtrusionPropsUBO& props [[buffer(idFillExtrusionPropsUBO)]],
-                                uint instanceID [[ instance_id ]],
-                                device const OutlineInstance* outline [[buffer(fillExtrusionUBOCount + 1)]],
+                                device const OutlineInstance* outline [[buffer(fillExtrusionUBOCount + 0)]],
+#if defined(HAS_DATA_VERTEX)
+                                device const DataVertex* data [[buffer(fillExtrusionUBOCount + 1)]],
+#endif
                                 texture2d<float, access::sample> demTexture [[texture(1)]],
                                 sampler demSampler [[sampler(1)]]) {
 
-    bool isDiscarded = glMod(float(outline[instanceID].decimals_ed.x), 2.0) > 0.0;
+    const uint wallIdx = vertexID / 6u;
+    const bool isDiscarded = (outline[wallIdx].decimals_ed.x & 1u) != 0u;
     if (isDiscarded) {
         return {
             .position       = float4(0.0),
@@ -653,38 +674,44 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
         };
     }
 
+    constexpr constant short2 kWallCorners[6] = {
+        short2(1, 0), short2(0, 0), short2(1, 1),
+        short2(1, 1), short2(0, 0), short2(0, 1),
+    };
+    const short2 corner = kWallCorners[vertexID % 6u];
+
     device const FillExtrusionDrawableUBO& drawable = drawableVector[uboIndex];
     device const FillExtrusionTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
 #if defined(HAS_UNIFORM_u_base)
     const auto base   = props.light_position_base.w;
 #else
-    const auto base   = max(unpack_mix_float(vertx.base, drawable.base_t), 0.0);
+    const auto base   = max(unpack_mix_float(data[wallIdx].base, drawable.base_t), 0.0);
 #endif
 #if defined(HAS_UNIFORM_u_height)
     const auto height = props.height;
 #else
-    const auto height = max(unpack_mix_float(vertx.height, drawable.height_t), 0.0);
+    const auto height = max(unpack_mix_float(data[wallIdx].height, drawable.height_t), 0.0);
 #endif
 
-    const float2 p1 = float2(outline[instanceID + 0].pos) + unpack_float(float(outline[instanceID + 0].decimals_ed.x / 2)) / 128.0;
-    const float2 p2 = float2(outline[instanceID + 1].pos) + unpack_float(float(outline[instanceID + 1].decimals_ed.x / 2)) / 128.0;
+    const float2 p1 = float2(outline[wallIdx + 0u].pos) + unpack_float(float(outline[wallIdx + 0u].decimals_ed.x / 2u)) / 128.0;
+    const float2 p2 = float2(outline[wallIdx + 1u].pos) + unpack_float(float(outline[wallIdx + 1u].decimals_ed.x / 2u)) / 128.0;
     const float2 edgevector = normalize(p2 - p1);
 
     const float3 normal = float3(-edgevector.y, edgevector.x, 0.0);
-    const float edgedistance = outline[instanceID + 1 - vertx.pos.x].decimals_ed.y;
-    const float t = float(vertx.pos.y);
-    const float z = (t != 0.0) ? height : base;     // TODO: This would come out wrong on GL for negative values, check it...
+    const float edgedistance = outline[wallIdx + 1u - uint(corner.x)].decimals_ed.y;
+    const float t = float(corner.y);
+    const float z = (t != 0.0) ? height : base;
 
-    // Same rigid whole-building lift as the plain instanced shader: elevation at the polygon
-    // centroid (from the aliased instance record). The pattern position and the side gradient
-    // keep the height above the ground, so the pattern does not shift with the terrain.
-    const float ele = get_elevation(float2(outline[instanceID].centroid_pos), demTexture, demSampler,
+    // Same rigid whole-building lift as the plain wall shader: elevation at the polygon
+    // centroid. The pattern position and the side gradient keep the height above the ground,
+    // so the pattern does not shift with the terrain.
+    const float ele = get_elevation(float2(outline[wallIdx].centroid_pos), demTexture, demSampler,
                                     drawable.dem_coords, drawable.dem_unpack, drawable.dem_dim,
                                     drawable.dem_exaggeration, drawable.dem_enabled);
     const float lifted_z = z + ele - (t != 0.0 || base > 0.0 ? 0.0 : 10.0) * drawable.dem_enabled;
 
-    const float4 position = drawable.matrix * float4(vertx.pos.x == 0.0 ? p1 : p2, lifted_z, 1);
+    const float4 position = drawable.matrix * float4(corner.x == 0 ? p1 : p2, lifted_z, 1);
 
 #if defined(OVERDRAW_INSPECTOR)
     return {
@@ -705,12 +732,18 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
 #else
-    const auto pattern_from = float4(vertx.pattern_from);
+    const auto pattern_from = float4(data[wallIdx].pattern_from[0],
+                                     data[wallIdx].pattern_from[1],
+                                     data[wallIdx].pattern_from[2],
+                                     data[wallIdx].pattern_from[3]);
 #endif
 #if defined(HAS_UNIFORM_u_pattern_to)
     const auto pattern_to   = tileProps.pattern_to;
 #else
-    const auto pattern_to   = float4(vertx.pattern_to);
+    const auto pattern_to   = float4(data[wallIdx].pattern_to[0],
+                                     data[wallIdx].pattern_to[1],
+                                     data[wallIdx].pattern_to[2],
+                                     data[wallIdx].pattern_to[3]);
 #endif
 
     const float2 pattern_tl_a = pattern_from.xy;

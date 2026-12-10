@@ -110,6 +110,35 @@ inline float get_elevation(float2 pos,
     return elevation * dem_exaggeration;
 }
 
+inline float dem_texel_array(texture2d_array<float, access::sample> dem, int2 texel, uint layer, float4 dem_unpack) {
+    float4 data = round(dem.read(uint2(texel), layer) * 255.0);
+    data.a = -1.0;
+    return dot(data, dem_unpack);
+}
+
+inline float get_elevation_array(float2 pos,
+                                 texture2d_array<float, access::sample> dem,
+                                 uint layer,
+                                 float4 dem_coords,
+                                 float4 dem_unpack,
+                                 float dem_dim,
+                                 float dem_exaggeration,
+                                 float dem_enabled) {
+    if (dem_enabled == 0.0) {
+        return 0.0;
+    }
+    const float2 coord = (pos * dem_coords.x + dem_coords.yz) * dem_dim + 1.5;
+    const float2 f = fract(coord);
+    const int2 c = int2(floor(coord));
+    const int2 hi = int2(dem.get_width(), dem.get_height()) - 1;
+    const float tl = dem_texel_array(dem, clamp(c, int2(0), hi), layer, dem_unpack);
+    const float tr = dem_texel_array(dem, clamp(c + int2(1, 0), int2(0), hi), layer, dem_unpack);
+    const float bl = dem_texel_array(dem, clamp(c + int2(0, 1), int2(0), hi), layer, dem_unpack);
+    const float br = dem_texel_array(dem, clamp(c + int2(1, 1), int2(0), hi), layer, dem_unpack);
+    const float elevation = mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
+    return elevation * dem_exaggeration;
+}
+
 // Unpack a depth value packed by the terrain depth pass (mtl/terrain_depth.hpp):
 // four base-256 digits, each stored exactly as k/255 in the RGBA8 target, so the
 // decode is exact to float precision. The pass packs Metal window depth in [0, 1]

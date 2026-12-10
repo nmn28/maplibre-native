@@ -233,6 +233,32 @@ void DrawableBuilder::setSegments(const gfx::DrawMode mode,
     }
 }
 
+void DrawableBuilder::setNonIndexedSegments(gfx::DrawMode mode,
+                                            const SegmentBase* segments,
+                                            const std::size_t segmentCount) {
+    impl->sharedIndexes.reset();
+    for (std::size_t i = 0; i < segmentCount; ++i) {
+        const auto& seg = segments[i];
+#if !defined(NDEBUG)
+        if (mode.type == DrawModeType::Triangles) {
+            assert(seg.vertexLength % 3 == 0);
+        } else if (mode.type == DrawModeType::Lines) {
+            assert(seg.vertexLength % 2 == 0);
+        }
+#endif
+        auto segCopy = SegmentBase{
+            seg.vertexOffset,
+            seg.indexOffset,
+            seg.vertexLength,
+            seg.indexLength,
+            seg.baseInstance,
+            seg.instanceCount,
+            seg.sortKey,
+        };
+        impl->segments.emplace_back(createSegment(mode, std::move(segCopy)));
+    }
+}
+
 void DrawableBuilder::addLines(const std::vector<uint16_t>& indexes,
                                std::size_t indexOffset,
                                std::size_t indexLength,

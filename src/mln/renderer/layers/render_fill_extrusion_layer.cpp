@@ -246,12 +246,14 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
         fillExtrusionPatternInstancedGroup = shaders.getShaderGroup("FillExtrusionPatternInstancedShader");
     }
 
+#if !MLN_RENDER_BACKEND_METAL
     if (!staticDataVertices) {
         staticDataVertices = std::make_shared<FillExtrusionVertexVector>(RenderStaticData::fillExtrusionVertices());
     }
     if (!staticDataIndices) {
         staticDataIndices = std::make_shared<TriangleIndexVector>(RenderStaticData::fillExtrusionTriangleIndices());
     }
+#endif
 
     const auto& instancedShaderGroup = hasPattern ? fillExtrusionPatternInstancedGroup : fillExtrusionInstancedGroup;
     if (!instancedShaderGroup) {
@@ -259,10 +261,12 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
         return;
     }
 
+#if !MLN_RENDER_BACKEND_METAL
     const auto instanceVertexCount = staticDataVertices->elements();
+    StringIDSetsPair instancePropertiesAsUniforms;
+#endif
     std::unique_ptr<gfx::DrawableBuilder> instancedDepthBuilder;
     std::unique_ptr<gfx::DrawableBuilder> instancedColorBuilder;
-    StringIDSetsPair instancePropertiesAsUniforms;
 #endif
 
     StringIDSetsPair propertiesAsUniforms;
@@ -335,6 +339,11 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
             instancedColorBuilder->clearTweakers();
         }
 
+#if MLN_RENDER_BACKEND_METAL
+        // Metal pulls wall vertices by vertex_id directly from the same vertexAttrs buffers as roofs.
+        const auto instancedShader = std::static_pointer_cast<gfx::ShaderProgramBase>(
+            instancedShaderGroup->getOrCreateShader(context, propertiesAsUniforms));
+#else
         instancePropertiesAsUniforms.first.clear();
         instancePropertiesAsUniforms.second.clear();
 
@@ -347,6 +356,7 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
 
         const auto instancedShader = std::static_pointer_cast<gfx::ShaderProgramBase>(
             instancedShaderGroup->getOrCreateShader(context, instancePropertiesAsUniforms));
+#endif
         if (!instancedShader) {
             continue;
         }
@@ -463,7 +473,12 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
 
         colorBuilder->setEnableStencil(doDepthPass);
         colorBuilder->setRawVertices({}, vertexCount, gfx::AttributeDataType::Short2);
+#if MLN_USE_FILL_EXTRUSION_INSTANCING && MLN_RENDER_BACKEND_METAL
+        // Retain vertexAttrs for the vertex-pulling wall drawables below.
+        colorBuilder->setVertexAttributes(vertexAttrs);
+#else
         colorBuilder->setVertexAttributes(std::move(vertexAttrs));
+#endif
 
         const auto finish = [&](gfx::DrawableBuilder& builder) {
             if (!bucket.sharedTriangles->elements()) {
@@ -523,6 +538,45 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
             }
         }
 
+#if MLN_RENDER_BACKEND_METAL
+        // Vertex pulling by vertex_id: 6 vertices per wall segment, no static quad or index buffer.
+        if (doDepthPass) {
+            instancedDepthBuilder->setRawVertices({}, vertexCount, gfx::AttributeDataType::Short2);
+            instancedDepthBuilder->setVertexAttributes(vertexAttrs);
+        }
+
+        instancedColorBuilder->setEnableStencil(doDepthPass);
+        instancedColorBuilder->setRawVertices({}, vertexCount, gfx::AttributeDataType::Short2);
+        instancedColorBuilder->setVertexAttributes(std::move(vertexAttrs));
+
+        const auto finishInstance = [&](gfx::DrawableBuilder& instancedBuilder) {
+            if (!vertexCount) {
+                return;
+            }
+            const SegmentBase wallSeg{
+                /*vertexOffset=*/0,
+                /*indexOffset=*/0,
+                /*vertexLength=*/vertexCount * 6,
+                /*indexLength=*/0,
+                /*baseInstance=*/0,
+                /*instanceCount=*/1,
+            };
+            instancedBuilder.setNonIndexedSegments(gfx::Triangles(), &wallSeg, 1);
+
+            instancedBuilder.flush(context);
+
+            for (auto& drawable : instancedBuilder.clearDrawables()) {
+                drawable->setTileID(tileID);
+                drawable->setType(static_cast<std::size_t>(hasPattern));
+                drawable->setLayerTweaker(layerTweaker);
+                drawable->setBinders(renderData.bucket, &binders);
+                drawable->setRenderTile(renderTilesOwner, &tile);
+
+                tileLayerGroup->addDrawable(drawPass, tileID, std::move(drawable));
+                ++stats.drawablesAdded;
+            }
+        };
+#else
         auto instanceVertexAttrs = context.createVertexAttributeArray();
         if (const auto& attr = instanceVertexAttrs->set(idFillExtrusionPosVertexAttribute)) {
             attr->setSharedRawData(staticDataVertices,
@@ -576,6 +630,7 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
                 ++stats.drawablesAdded;
             }
         };
+#endif
         if (doDepthPass) {
             finishInstance(*instancedDepthBuilder);
         }

@@ -53,11 +53,13 @@ private:
     gfx::ShaderGroupPtr fillExtrusionInstancedGroup;
     gfx::ShaderGroupPtr fillExtrusionPatternInstancedGroup;
 
+#if !MLN_RENDER_BACKEND_METAL
     using FillExtrusionVertexVector = gfx::VertexVector<FillExtrusionStaticVertex>;
     using TriangleIndexVector = gfx::IndexVector<gfx::Triangles>;
 
     std::shared_ptr<FillExtrusionVertexVector> staticDataVertices;
     std::shared_ptr<TriangleIndexVector> staticDataIndices;
+#endif
 #endif
 };
 

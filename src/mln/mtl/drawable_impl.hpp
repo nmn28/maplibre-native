@@ -12,12 +12,14 @@
 #include <mln/mtl/vertex_attribute.hpp>
 #include <mln/mtl/vertex_buffer_resource.hpp>
 #include <mln/shaders/segment.hpp>
+#include <mln/shaders/shader_source.hpp>
 #include <mln/renderer/paint_parameters.hpp>
 #include <mln/util/mat4.hpp>
 
 #include <Foundation/NSSharedPtr.hpp>
 #include <Metal/MTLVertexDescriptor.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -63,6 +65,8 @@ public:
 
     MTLDepthStencilStatePtr depthStencilState;
     gfx::StencilMode previousStencilMode;
+
+    std::array<Texture2DArray*, shaders::maxTextureCountPerShader> arrayTextures{};
 };
 
 struct Drawable::DrawSegment final : public gfx::Drawable::DrawSegment {

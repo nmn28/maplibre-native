@@ -181,6 +181,9 @@ public:
     /// Set shared indices and segments
     void setSegments(gfx::DrawMode, gfx::IndexVectorBasePtr, const SegmentBase*, std::size_t segmentCount);
 
+    /// Set non-indexed segments for vertex-pulling shaders (no index buffer bound)
+    void setNonIndexedSegments(gfx::DrawMode, const SegmentBase*, std::size_t segmentCount);
+
     /// Create a segment wrapper
     virtual std::unique_ptr<Drawable::DrawSegment> createSegment(gfx::DrawMode, SegmentBase&&) = 0;
 

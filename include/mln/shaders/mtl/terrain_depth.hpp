@@ -32,27 +32,26 @@ struct FragmentStage {
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]],
-                                device const uint32_t& uboIndex [[buffer(idGlobalUBOIndex)]],
-                                device const TerrainDrawableUBO* drawableVector [[buffer(idTerrainDrawableUBO)]],
+                                uint instanceID [[instance_id]],
+                                device const TerrainDepthInstanceUBO* instances [[buffer(idTerrainDrawableUBO)]],
                                 device const TerrainEvaluatedPropsUBO& props [[buffer(idTerrainEvaluatedPropsUBO)]],
-                                texture2d<float, access::sample> demTexture [[texture(0)]],
-                                sampler demSampler [[sampler(0)]]) {
+                                texture2d_array<float, access::sample> demArray [[texture(0)]]) {
 
-    device const TerrainDrawableUBO& drawable = drawableVector[uboIndex];
+    device const TerrainDepthInstanceUBO& inst = instances[instanceID];
 
     // Same elevation displacement as the terrain shader (mtl/terrain.hpp),
-    // rendering only depth for the symbol occlusion pass
+    // rendering packed depth for all visible terrain tiles in a single instanced draw.
     const float2 pos = float2(vertx.pos.xy);
 
-    const float elevation = get_elevation(pos, demTexture, demSampler, drawable.dem_coords, props.unpack,
-                                          drawable.dem_coords.w, props.exaggeration, 1.0);
+    const float elevation = get_elevation_array(pos, demArray, uint(inst.dem_layer), inst.dem_coords, props.unpack,
+                                                inst.dem_coords.w, props.exaggeration, 1.0);
 
     // Skirt vertices drop below the surface by elevation_offset (gl-js u_ele_delta)
-    const int edges = int(drawable.skirt_edges);
+    const int edges = int(inst.skirt_edges);
     const bool bare = (pos.y == 0.0 && (edges & 1) == 0) || (pos.x == 8192.0 && (edges & 2) == 0) ||
                       (pos.y == 8192.0 && (edges & 4) == 0) || (pos.x == 0.0 && (edges & 8) == 0);
     const float ele_delta = (float(vertx.pos.z) == 1.0 && !bare) ? props.elevation_offset : 0.0;
-    const float4 position = drawable.matrix * float4(pos.x, pos.y, elevation - ele_delta, 1.0);
+    const float4 position = inst.matrix * float4(pos.x, pos.y, elevation - ele_delta, 1.0);
     return {
         .position = position,
         .depth_zw = position.zw,

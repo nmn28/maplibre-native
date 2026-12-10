@@ -507,9 +507,14 @@ void Renderer::Impl::render(const RenderTree& renderTree, const std::shared_ptr<
                 if (const auto& layerGroup = terrain->getLayerGroup()) {
                     terrainTweaker->execute(*layerGroup, parameters);
                 }
+#if !MLN_RENDER_BACKEND_OPENGL && !MLN_RENDER_BACKEND_METAL
+                // OpenGL and Metal use a single instanced depth drawable whose UBO array is owned
+                // by RenderTerrain::updateInstancedDepthUBO; running the tweaker on depthLayerGroup
+                // would overwrite TerrainLayerTweaker's consolidated drawableUniformBuffer on Metal.
                 if (const auto& depthLayerGroup = terrain->getDepthLayerGroup()) {
                     terrainTweaker->execute(*depthLayerGroup, parameters);
                 }
+#endif
             }
         }
 

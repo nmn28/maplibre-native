@@ -25,6 +25,7 @@ list(APPEND
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/renderer_backend.hpp
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/renderable_resource.hpp
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/texture2d.hpp
+        ${PROJECT_SOURCE_DIR}/include/mln/mtl/texture_2d_array.hpp
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/tile_layer_group.hpp
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/uniform_buffer.hpp
         ${PROJECT_SOURCE_DIR}/include/mln/mtl/upload_pass.hpp
@@ -65,6 +66,7 @@ list(APPEND
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/offscreen_texture.cpp
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/renderer_backend.cpp
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/texture2d.cpp
+        ${PROJECT_SOURCE_DIR}/src/mln/mtl/texture_2d_array.cpp
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/render_pass.cpp
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/tile_layer_group.cpp
         ${PROJECT_SOURCE_DIR}/src/mln/mtl/uniform_buffer.cpp

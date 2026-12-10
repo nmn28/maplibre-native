@@ -27,6 +27,17 @@ struct alignas(16) TerrainDrawableUBO {
 };
 static_assert(sizeof(TerrainDrawableUBO) == 6 * 16, "wrong size");
 
+struct alignas(16) TerrainDepthInstanceUBO {
+    /*  0 */ float4x4 matrix;
+    /* 64 */ float4 dem_coords;
+    /* 80 */ float dem_layer;
+    /* 84 */ float skirt_edges;
+    /* 88 */ float pad2;
+    /* 92 */ float pad3;
+    /* 96 */
+};
+static_assert(sizeof(TerrainDepthInstanceUBO) == 6 * 16, "wrong size");
+
 struct alignas(16) TerrainTilePropsUBO {
     /*  0 */ float2 dem_tl;
     /*  8 */ float dem_scale;

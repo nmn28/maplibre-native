@@ -27,6 +27,7 @@ namespace mtl {
 
 class RenderPass;
 class Texture2D;
+class Texture2DArray;
 class VertexArray;
 
 class Drawable : public gfx::Drawable {
@@ -56,6 +57,9 @@ public:
     void setEnableDepth(bool) override;
     void setSubLayerIndex(int32_t) override;
     void setDepthType(gfx::DepthMaskType) override;
+
+    /// Bind a Metal Texture2DArray at texture slot `id` (non-owning; caller owns lifetime).
+    void setArrayTexture(Texture2DArray* tex, size_t id);
 
     void updateVertexAttributes(gfx::VertexAttributeArrayPtr,
                                 std::size_t vertexCount,

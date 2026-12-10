@@ -7,6 +7,7 @@
 #include <mln/util/color.hpp>
 #include <mln/util/constants.hpp>
 #include <mln/gfx/vertex_buffer.hpp>
+#include <mln/gfx/vertex_vector.hpp>
 #include <mln/gfx/index_buffer.hpp>
 #include <mln/gfx/index_vector.hpp>
 #include <mln/renderer/terrain_cache_policy.hpp>
@@ -51,10 +52,20 @@ class ShaderRegistry;
 class Texture2D;
 } // namespace gfx
 
+#if MLN_RENDER_BACKEND_OPENGL || MLN_RENDER_BACKEND_METAL
+#define MLN_TERRAIN_INSTANCED_DEPTH 1
+#else
+#define MLN_TERRAIN_INSTANCED_DEPTH 0
+#endif
+
 #if MLN_RENDER_BACKEND_OPENGL
 namespace gl {
 class Texture2DArray;
 } // namespace gl
+#elif MLN_RENDER_BACKEND_METAL
+namespace mtl {
+class Texture2DArray;
+} // namespace mtl
 #endif
 
 /**
@@ -472,12 +483,14 @@ public:
      * @return Pointer to vertex buffer and index buffer
      */
     struct TerrainMesh {
+        using Vertex = std::array<int16_t, 4>;
         std::shared_ptr<gfx::VertexBuffer<float>> vertexBuffer;
         std::shared_ptr<gfx::IndexBuffer> indexBuffer;
         size_t vertexCount;
         size_t indexCount;
-        std::vector<int16_t> vertices; // Raw vertex data (x, y pairs as short2)
-        // One immutable index vector and uploaded GPU buffer shared by all surface/depth tiles.
+        std::vector<int16_t> vertices; // Raw vertex data (x, y, skirt, pad as short4)
+        // Immutable shared vertex & index vectors + uploaded GPU buffers shared by all surface/depth tiles.
+        std::shared_ptr<gfx::VertexVector<Vertex>> sharedVertices;
         gfx::IndexVectorBasePtr indices;
     };
 
@@ -585,7 +598,7 @@ private:
     std::map<OverscaledTileID, std::array<float, 4>> drawableDemCoords;
     // skirtEdges of each tile of this frame's mesh cover, filled for TerrainSkirtLength::Shared only
     std::map<OverscaledTileID, uint8_t> skirtEdgeMasks;
-#if MLN_RENDER_BACKEND_OPENGL
+#if MLN_TERRAIN_INSTANCED_DEPTH
     // Per-tile demTextureArray layer (own or ancestor DEM), -1 when the tile has no packed DEM;
     // feeds the instanced depth pass (see rebuildInstancedDepthDrawable / depthInstances).
     std::map<OverscaledTileID, float> drawableDemLayer;
@@ -658,15 +671,18 @@ private:
     std::vector<UnwrappedTileID> drawnMeshTiles;
     std::shared_ptr<const TerrainElevationIndex> elevationIndex;
 
-#if MLN_RENDER_BACKEND_OPENGL
-    // OpenGL-only: the same DEM tiles packed into one GL_TEXTURE_2D_ARRAY so the
-    // depth pass (and later the surface pass) can sample a per-instance layer in a
-    // single instanced draw instead of one draw per tile. Populated alongside the
-    // per-tile textures above (which remain the source of truth for CPU elevation
-    // and non-instanced sampling); a simple free-list recycles layer slots as tiles
-    // come and go. Cap the layer count to keep the array a bounded size.
+#if MLN_TERRAIN_INSTANCED_DEPTH
+    // OpenGL + Metal: the same DEM tiles packed into one Texture2DArray so the
+    // depth pass can sample a per-instance layer in a single instanced draw instead of
+    // one draw per tile. Populated alongside the per-tile textures above (which remain
+    // the source of truth for CPU elevation and non-instanced sampling); a simple
+    // free-list recycles layer slots as tiles come and go.
     static constexpr uint32_t maxDEMArrayLayers = 64;
+#if MLN_RENDER_BACKEND_METAL
+    std::unique_ptr<mtl::Texture2DArray> demTextureArray;
+#else
     std::unique_ptr<gl::Texture2DArray> demTextureArray;
+#endif
     std::map<UnwrappedTileID, uint32_t> demArrayLayer; // tile -> array layer index
     std::vector<uint32_t> demArrayFreeLayers;          // recycled layer slots
     uint32_t demArrayNextLayer = 0;                    // next never-used slot
@@ -674,7 +690,7 @@ private:
     void freeDEMArrayLayer(const UnwrappedTileID&);
 
     // Instanced depth pass: one draw covers every mesh tile, sampling each tile's DEM from
-    // its demTextureArray layer (see terrain_depth.vertex / TerrainDepthInstanceUBO). Rebuilt
+    // its demTextureArray layer (see terrain_depth shader / TerrainDepthInstanceUBO). Rebuilt
     // when the tile set changes; the per-instance transform matrix is refreshed every frame in
     // updateInstancedDepthUBO (renderDepth), since it depends on the camera.
     static constexpr uint32_t maxDepthInstances = 64; // must match TERRAIN_MAX_INSTANCES in shader
@@ -684,7 +700,7 @@ private:
         float demLayer;                 // demTextureArray layer for this tile (own or ancestor)
         float skirtEdges;
     };
-    std::vector<DepthInstance> depthInstances; // current tile set, index == a_instance / gl_InstanceID
+    std::vector<DepthInstance> depthInstances; // current tile set, index == instance_id / a_instance
     std::size_t depthInstanceSignature = 0;    // hash of the tile set the instanced drawable was built for
     gfx::UniformBufferPtr depthInstanceUBO;    // TerrainDepthInstanceUBO[N], refreshed per frame
     void rebuildInstancedDepthDrawable(gfx::Context&, gfx::ShaderRegistry&);
