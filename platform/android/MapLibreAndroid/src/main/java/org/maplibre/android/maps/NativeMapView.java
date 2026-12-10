@@ -1076,6 +1076,22 @@ final class NativeMapView implements NativeMap {
     }
     return nativeGetTileLodZoomShift();
   }
+
+  @Override
+  public void setTileLodMode(int mode) {
+    if (checkState("setTileLodMode")) {
+      return;
+    }
+    nativeSetTileLodMode(mode);
+  }
+
+  @Override
+  public int getTileLodMode() {
+    if (checkState("getTileLodMode")) {
+      return 0;
+    }
+    return nativeGetTileLodMode();
+  }
   // Runtime style Api
 
   @Override
@@ -2107,6 +2123,12 @@ final class NativeMapView implements NativeMap {
 
   @Keep
   private native double nativeGetTileLodZoomShift();
+
+  @Keep
+  private native void nativeSetTileLodMode(int mode);
+
+  @Keep
+  private native int nativeGetTileLodMode();
 
   @Override
   public long getNativePtr() {

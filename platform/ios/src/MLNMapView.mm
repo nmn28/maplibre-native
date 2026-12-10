@@ -3241,6 +3241,14 @@ static void *windowScreenContext = &windowScreenContext;
   return _mbglMap->getTileLodZoomShift();
 }
 
+- (void)setTileLodMode:(MLNTileLodMode)tileLodMode {
+  _mbglMap->setTileLodMode(static_cast<mln::TileLodMode>(tileLodMode));
+}
+
+- (MLNTileLodMode)tileLodMode {
+  return static_cast<MLNTileLodMode>(_mbglMap->getTileLodMode());
+}
+
 - (void)setTerrainHazeColor:(nullable UIColor *)terrainHazeColor {
   _mbglMap->setTerrainHaze((terrainHazeColor ?: UIColor.clearColor).mgl_color,
                            _mbglMap->getTerrainHazeRange());

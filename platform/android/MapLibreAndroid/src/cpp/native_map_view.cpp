@@ -1495,6 +1495,15 @@ jni::jdouble NativeMapView::getTileLodZoomShift(JNIEnv&) {
     return jni::jdouble(map->getTileLodZoomShift());
 }
 
+void NativeMapView::setTileLodMode(JNIEnv&, jni::jint mode) {
+    const auto clamped = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
+    map->setTileLodMode(static_cast<mln::TileLodMode>(clamped));
+}
+
+jni::jint NativeMapView::getTileLodMode(JNIEnv&) {
+    return jni::jint(static_cast<int>(map->getTileLodMode()));
+}
+
 mln::Map& NativeMapView::getMap() {
     return *map;
 }
@@ -1680,6 +1689,8 @@ void NativeMapView::registerNative(jni::JNIEnv& env) {
         METHOD(&NativeMapView::getTileLodPitchThreshold, "nativeGetTileLodPitchThreshold"),
         METHOD(&NativeMapView::setTileLodZoomShift, "nativeSetTileLodZoomShift"),
         METHOD(&NativeMapView::getTileLodZoomShift, "nativeGetTileLodZoomShift"),
+        METHOD(&NativeMapView::setTileLodMode, "nativeSetTileLodMode"),
+        METHOD(&NativeMapView::getTileLodMode, "nativeGetTileLodMode"),
         METHOD(&NativeMapView::triggerRepaint, "nativeTriggerRepaint"),
         METHOD(&NativeMapView::isRenderingStatsViewEnabled, "nativeIsRenderingStatsViewEnabled"),
         METHOD(&NativeMapView::enableRenderingStatsView, "nativeEnableRenderingStatsView"),

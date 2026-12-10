@@ -140,6 +140,16 @@ FOUNDATION_EXTERN MLN_EXPORT
     MLNExceptionName const MLNMissingLocationServicesUsageDescriptionException;
 FOUNDATION_EXTERN MLN_EXPORT MLNExceptionName const MLNUserLocationAnnotationTypeException;
 
+/** Tile cover (level of detail) algorithm for ``MLNMapView/tileLodMode``. */
+typedef NS_ENUM(NSUInteger, MLNTileLodMode) {
+  /** One zoom for the whole cover; observes tileLodPitchThreshold / tileLodZoomShift. */
+  MLNTileLodModeDefault = 0,
+  /** Zoom decreases with distance from the camera. */
+  MLNTileLodModeDistance = 1,
+  /** Per-tile zoom from the field of view and a tile-count budget (GL JS behaviour). */
+  MLNTileLodModeAdaptive = 2,
+};
+
 /**
  An interactive, customizable map view with an interface similar to the one
  provided by Apple’s MapKit.
@@ -531,6 +541,17 @@ MLN_EXPORT
  average It is recommended to first configure the pixelRatio before adjusting TileLodZoomShift.
  */
 @property (nonatomic, assign) double tileLodZoomShift;
+
+/**
+ Camera based tile level of detail controls
+
+ Tile cover algorithm. ``MLNTileLodModeDefault`` uses one zoom for the whole cover (with
+ ``tileLodPitchThreshold`` / ``tileLodZoomShift``); ``MLNTileLodModeDistance`` lowers the zoom
+ with camera distance (observes ``tileLodScale`` and ``tileLodPitchThreshold``);
+ ``MLNTileLodModeAdaptive`` picks the zoom per tile from the field of view and a tile-count
+ budget at every pitch (maplibre-gl-js tile zoom function) and ignores the four settings above.
+ */
+@property (nonatomic, assign) MLNTileLodMode tileLodMode;
 
 /**
  The color far 3D terrain fades toward: distance haze that blends the far edge of the terrain

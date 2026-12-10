@@ -386,6 +386,10 @@ public:
 
     jni::jdouble getTileLodZoomShift(JNIEnv&);
 
+    void setTileLodMode(JNIEnv&, jni::jint);
+
+    jni::jint getTileLodMode(JNIEnv&);
+
     mln::Map& getMap();
 
     void triggerRepaint(JNIEnv&);

@@ -700,6 +700,32 @@ public final class MapLibreMap {
     return nativeMapView.getTileLodZoomShift();
   }
 
+  /** One zoom for the whole tile cover (observes pitch threshold / zoom shift). */
+  public static final int TILE_LOD_MODE_DEFAULT = 0;
+  /** Zoom decreases with distance from the camera. */
+  public static final int TILE_LOD_MODE_DISTANCE = 1;
+  /** Per-tile zoom from the field of view and a tile-count budget (GL JS behaviour). */
+  public static final int TILE_LOD_MODE_ADAPTIVE = 2;
+
+  /**
+   * Camera based tile level of detail controls
+   *
+   * @param mode tile cover algorithm: {@link #TILE_LOD_MODE_DEFAULT},
+   *             {@link #TILE_LOD_MODE_DISTANCE} or {@link #TILE_LOD_MODE_ADAPTIVE}.
+   *             Adaptive ignores scale, min radius, pitch threshold and zoom shift.
+   */
+  public void setTileLodMode(int mode) {
+    nativeMapView.setTileLodMode(mode);
+  }
+
+  /**
+   * @return the current tile cover algorithm
+   * @see MapLibreMap#setTileLodMode(int)
+   */
+  public int getTileLodMode() {
+    return nativeMapView.getTileLodMode();
+  }
+
   //
   // MinZoom
   //
