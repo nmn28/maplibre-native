@@ -11,6 +11,7 @@
 #include <mln/util/instrumentation.hpp>
 #include <mln/util/logging.hpp>
 #include <mln/util/string.hpp>
+#include <algorithm>
 #include <limits>
 
 #if defined(MLN_VALIDATE_UNIFORM_BLOCK_BINDINGS)
@@ -103,11 +104,24 @@ void DrawableGL::draw(PaintParameters& parameters) const {
 
     // One instance per instance-attribute entry (mirrors the Metal backend); no
     // instance attributes means a single, ordinary draw (drawInstanced falls back).
-    // getMinCount() returns SIZE_MAX for an empty array, so guard against that.
+    // For shared attributes with a non-zero sharedVertexOffset (such as next-vertex
+    // lookup in fill-extrusion wall instancing), subtract the offset so every
+    // instanced read stays strictly within the buffer bounds.
     const auto& instanceAttrs = getInstanceAttributes();
-    std::size_t instanceCount = instanceAttrs ? instanceAttrs->getMinCount() : 1;
-    if (instanceCount == std::numeric_limits<std::size_t>::max()) {
-        instanceCount = 1;
+    std::size_t instanceCount = 1;
+    if (instanceAttrs) {
+        std::size_t minCount = std::numeric_limits<std::size_t>::max();
+        instanceAttrs->visitAttributes([&](const gfx::VertexAttribute& attr) {
+            const auto count = attr.getCount();
+            const auto offset = attr.getSharedRawData() ? static_cast<std::size_t>(attr.getSharedVertexOffset())
+                                                        : std::size_t{0};
+            minCount = std::min(minCount, count > offset ? count - offset : std::size_t{0});
+        });
+        instanceCount = (minCount == std::numeric_limits<std::size_t>::max()) ? 1 : minCount;
+    }
+
+    if (instanceCount == 0) {
+        return;
     }
 
     for (const auto& seg : impl->segments) {

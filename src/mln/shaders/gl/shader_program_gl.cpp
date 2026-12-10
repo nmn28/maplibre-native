@@ -89,10 +89,12 @@ ShaderProgramGL::ShaderProgramGL(UniqueProgram&& glProgram_)
 
 ShaderProgramGL::ShaderProgramGL(UniqueProgram&& program,
                                  VertexAttributeArrayGL&& attributes_,
+                                 VertexAttributeArrayGL&& instanceAttributes_,
                                  SamplerLocationArray&& samplerLocations_)
     : ShaderProgramBase(),
       glProgram(std::move(program)),
       vertexAttributes(std::move(attributes_)),
+      instanceAttributes(std::move(instanceAttributes_)),
       samplerLocations(std::move(samplerLocations_)) {}
 
 // Only the base subobject of `other` is moved before its members are.
@@ -101,7 +103,9 @@ ShaderProgramGL::ShaderProgramGL(ShaderProgramGL&& other)
     : ShaderProgramBase(std::forward<ShaderProgramBase&&>(other)),
       glProgram(std::move(other.glProgram)),
       vertexAttributes(std::move(other.vertexAttributes)),
-      samplerLocations(std::move(other.samplerLocations)) {}
+      instanceAttributes(std::move(other.instanceAttributes)),
+      samplerLocations(std::move(other.samplerLocations)),
+      uniformBlocks(std::move(other.uniformBlocks)) {}
 // NOLINTEND(bugprone-use-after-move)
 
 std::optional<size_t> ShaderProgramGL::getSamplerLocation(const size_t id) const {
@@ -166,6 +170,7 @@ std::shared_ptr<ShaderProgramGL> ShaderProgramGL::create(
         }
 
         VertexAttributeArrayGL attrs;
+        VertexAttributeArrayGL instAttrs;
         GLint count = 0;
         GLint maxLength = 0;
         MBGL_CHECK_ERROR(glGetProgramiv(program, GL_ACTIVE_ATTRIBUTES, &count));
@@ -180,12 +185,18 @@ std::shared_ptr<ShaderProgramGL> ShaderProgramGL::create(
                 continue;
             }
             const GLint location = MBGL_CHECK_ERROR(glGetAttribLocation(program, name.data()));
+            assert(location >= 0 && static_cast<std::size_t>(location) < attributesInfo.size());
             assert(attributesInfo[location].name == std::string_view(name.data()));
-            addAttr(attrs, attributesInfo[location].id, location, length, size, glType);
+            addAttr(attributesInfo[location].isInstanced ? instAttrs : attrs,
+                    attributesInfo[location].id,
+                    location,
+                    length,
+                    size,
+                    glType);
         }
 
         auto shader = std::make_shared<ShaderProgramGL>(
-            std::move(program), std::move(attrs), std::move(samplerLocations));
+            std::move(program), std::move(attrs), std::move(instAttrs), std::move(samplerLocations));
         shader->uniformBlocks = uniformBlocksInfo;
         return shader;
     } catch (const std::exception& e) {

@@ -599,6 +599,29 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
                                    sizeof(FillExtrusionLayoutVertex),
                                    gfx::AttributeDataType::UShort2);
         }
+#if MLN_RENDER_BACKEND_OPENGL
+        if (const auto& attr = instanceAttrs->set(idFillExtrusionCentroidVertexAttribute)) {
+            attr->setSharedRawData(bucket.sharedVertices,
+                                   offsetof(FillExtrusionLayoutVertex, a3),
+                                   /*vertexOffset=*/0,
+                                   sizeof(FillExtrusionLayoutVertex),
+                                   gfx::AttributeDataType::Short2);
+        }
+        if (const auto& attr = instanceAttrs->set(idFillExtrusionOutlinePosNextAttribute)) {
+            attr->setSharedRawData(bucket.sharedVertices,
+                                   offsetof(FillExtrusionLayoutVertex, a1),
+                                   /*vertexOffset=*/1,
+                                   sizeof(FillExtrusionLayoutVertex),
+                                   gfx::AttributeDataType::Short2);
+        }
+        if (const auto& attr = instanceAttrs->set(idFillExtrusionDecimalsEdNextAttribute)) {
+            attr->setSharedRawData(bucket.sharedVertices,
+                                   offsetof(FillExtrusionLayoutVertex, a2),
+                                   /*vertexOffset=*/1,
+                                   sizeof(FillExtrusionLayoutVertex),
+                                   gfx::AttributeDataType::UShort2);
+        }
+#endif
         if (doDepthPass) {
             instancedDepthBuilder->setRawVertices({}, instanceVertexCount, gfx::AttributeDataType::Short2);
             instancedDepthBuilder->setVertexAttributes(instanceVertexAttrs);
@@ -614,6 +637,12 @@ void RenderFillExtrusionLayer::update(gfx::ShaderRegistry& shaders,
             if (!staticDataIndices->elements()) {
                 return;
             }
+#if MLN_RENDER_BACKEND_OPENGL
+            // Each wall instance reads vertex i and vertex i+1; a single vertex has no walls.
+            if (vertexCount <= 1) {
+                return;
+            }
+#endif
             instancedBuilder.setSegments(
                 gfx::Triangles(), staticDataIndices, bucket.instanceSegments.data(), bucket.instanceSegments.size());
 

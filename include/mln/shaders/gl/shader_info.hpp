@@ -16,9 +16,10 @@ struct UniformBlockInfo {
 };
 
 struct AttributeInfo {
-    AttributeInfo(std::string_view name, std::size_t id);
+    AttributeInfo(std::string_view name, std::size_t id, bool isInstanced = false);
     std::string_view name;
     std::size_t id;
+    bool isInstanced;
 };
 
 struct TextureInfo {
@@ -115,7 +116,21 @@ struct ShaderInfo<BuiltIn::FillExtrusionShader, gfx::Backend::Type::OpenGL> {
 };
 
 template <>
+struct ShaderInfo<BuiltIn::FillExtrusionInstancedShader, gfx::Backend::Type::OpenGL> {
+    static const std::vector<AttributeInfo> attributes;
+    static const std::vector<UniformBlockInfo> uniformBlocks;
+    static const std::vector<TextureInfo> textures;
+};
+
+template <>
 struct ShaderInfo<BuiltIn::FillExtrusionPatternShader, gfx::Backend::Type::OpenGL> {
+    static const std::vector<AttributeInfo> attributes;
+    static const std::vector<UniformBlockInfo> uniformBlocks;
+    static const std::vector<TextureInfo> textures;
+};
+
+template <>
+struct ShaderInfo<BuiltIn::FillExtrusionPatternInstancedShader, gfx::Backend::Type::OpenGL> {
     static const std::vector<AttributeInfo> attributes;
     static const std::vector<UniformBlockInfo> uniformBlocks;
     static const std::vector<TextureInfo> textures;

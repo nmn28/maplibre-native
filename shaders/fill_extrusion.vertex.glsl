@@ -1,7 +1,6 @@
 layout (location = 0) in vec2 a_pos;
 layout (location = 1) in vec2 a_decimals_ed;
-layout (location = 2) in vec2 a_normal2d;
-layout (location = 3) in vec2 a_centroid;
+layout (location = 2) in vec2 a_centroid;
 out vec4 v_color;
 
 layout (std140) uniform FillExtrusionDrawableUBO {
@@ -61,7 +60,7 @@ void main() {
     #pragma mapbox: initialize highp float height
     #pragma mapbox: initialize highp vec4 color
 
-    vec3 normal = vec3(a_normal2d / 16384.0, a_normal2d.x == 0.0 && a_normal2d.y == 0.0 ? 1.0 : 0.0);
+    vec3 normal = vec3(0.0, 0.0, 1.0);
 
     base = max(0.0, base);
     height = max(0.0, height);
@@ -73,7 +72,7 @@ void main() {
     base += ele - (base > 0.0 ? 0.0 : 10.0) * u_dem_enabled;
     height += ele;
 
-    float t = mod(a_decimals_ed.x, 2.0);
+    float t = 1.0;
     float z = t > 0.0 ? height : base;
     vec2 decimals = unpack_float(floor(a_decimals_ed.x / 2.0)) / 128.0;
 

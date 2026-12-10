@@ -861,7 +861,10 @@ void Context::drawInstanced(const gfx::DrawMode& drawMode,
     MLN_TRACE_FUNC();
     MLN_TRACE_FUNC_GL();
 
-    if (instanceCount <= 1) {
+    if (instanceCount == 0) {
+        return;
+    }
+    if (instanceCount == 1) {
         draw(drawMode, indexOffset, indexLength);
         return;
     }

@@ -10,8 +10,7 @@ struct ShaderSource<BuiltIn::FillExtrusionPatternShader, gfx::Backend::Type::Ope
     static constexpr const char* name = "FillExtrusionPatternShader";
     static constexpr const char* vertex = R"(layout (location = 0) in vec2 a_pos;
 layout (location = 1) in vec2 a_decimals_ed;
-layout (location = 2) in vec2 a_normal2d;
-layout (location = 3) in vec2 a_centroid;
+layout (location = 2) in vec2 a_centroid;
 
 out vec2 v_pos_a;
 out vec2 v_pos_b;
@@ -78,19 +77,19 @@ layout (std140) uniform FillExtrusionPropsUBO {
 };
 
 #ifndef HAS_UNIFORM_u_base
-layout (location = 4) in lowp vec2 a_base;
+layout (location = 3) in lowp vec2 a_base;
 out lowp float base;
 #endif
 #ifndef HAS_UNIFORM_u_height
-layout (location = 5) in lowp vec2 a_height;
+layout (location = 4) in lowp vec2 a_height;
 out lowp float height;
 #endif
 #ifndef HAS_UNIFORM_u_pattern_from
-layout (location = 6) in mediump vec4 a_pattern_from;
+layout (location = 5) in mediump vec4 a_pattern_from;
 out mediump vec4 pattern_from;
 #endif
 #ifndef HAS_UNIFORM_u_pattern_to
-layout (location = 7) in mediump vec4 a_pattern_to;
+layout (location = 6) in mediump vec4 a_pattern_to;
 out mediump vec4 pattern_to;
 #endif
 
@@ -126,8 +125,7 @@ mediump vec4 pattern_to = u_pattern_to;
     float fromScale = u_from_scale;
     float toScale = u_to_scale;
 
-    vec3 normal = vec3(a_normal2d / 16384.0, a_normal2d.x == 0.0 && a_normal2d.y == 0.0 ? 1.0 : 0.0);
-    float edgedistance = a_decimals_ed.y;
+    vec3 normal = vec3(0.0, 0.0, 1.0);
 
     vec2 display_size_a = vec2((pattern_br_a.x - pattern_tl_a.x) / pixelRatio, (pattern_br_a.y - pattern_tl_a.y) / pixelRatio);
     vec2 display_size_b = vec2((pattern_br_b.x - pattern_tl_b.x) / pixelRatio, (pattern_br_b.y - pattern_tl_b.y) / pixelRatio);
@@ -135,7 +133,7 @@ mediump vec4 pattern_to = u_pattern_to;
     base = max(0.0, base);
     height = max(0.0, height);
 
-    float t = mod(a_decimals_ed.x, 2.0);
+    float t = 1.0;
     float z = t > 0.0 ? height : base;
     vec2 decimals = unpack_float(floor(a_decimals_ed.x / 2.0)) / 128.0;
 
@@ -148,8 +146,8 @@ mediump vec4 pattern_to = u_pattern_to;
 
     gl_Position = u_matrix * vec4(a_pos + decimals, lifted_z, 1);
 
-    // extrusion top or side
-    vec2 pos = normal.z == 1.0 ? a_pos : vec2(edgedistance, z * u_height_factor);
+    // extrusion top
+    vec2 pos = a_pos;
 
     v_pos_a = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, fromScale * display_size_a, tileRatio, pos);
     v_pos_b = get_pattern_pos(u_pixel_coord_upper, u_pixel_coord_lower, toScale * display_size_b, tileRatio, pos);

@@ -491,6 +491,11 @@ enum {
     idFillExtrusionPatternFromVertexAttribute,
     idFillExtrusionPatternToVertexAttribute,
 
+#if MLN_RENDER_BACKEND_OPENGL
+    idFillExtrusionOutlinePosNextAttribute,
+    idFillExtrusionDecimalsEdNextAttribute,
+#endif
+
     fillExtrusionVertexAttributeCount
 };
 

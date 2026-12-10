@@ -9,9 +9,10 @@ UniformBlockInfo::UniformBlockInfo(std::string_view name_, std::size_t id_)
       id(id_),
       binding(id_) {}
 
-AttributeInfo::AttributeInfo(std::string_view name_, std::size_t id_)
+AttributeInfo::AttributeInfo(std::string_view name_, std::size_t id_, bool isInstanced_)
     : name(name_),
-      id(id_) {}
+      id(id_),
+      isInstanced(isInstanced_) {}
 
 TextureInfo::TextureInfo(std::string_view name_, std::size_t id_)
     : name(name_),
@@ -208,13 +209,35 @@ const std::vector<UniformBlockInfo> FillExtrusionShaderInfo::uniformBlocks = {
 const std::vector<AttributeInfo> FillExtrusionShaderInfo::attributes = {
     AttributeInfo{"a_pos", idFillExtrusionPosVertexAttribute},
     AttributeInfo{"a_decimals_ed", idFillExtrusionDecimalsEdAttribute},
-    AttributeInfo{"a_normal2d", idFillExtrusionNormal2DVertexAttribute},
     AttributeInfo{"a_centroid", idFillExtrusionCentroidVertexAttribute},
     AttributeInfo{"a_base", idFillExtrusionBaseVertexAttribute},
     AttributeInfo{"a_height", idFillExtrusionHeightVertexAttribute},
     AttributeInfo{"a_color", idFillExtrusionColorVertexAttribute},
 };
 const std::vector<TextureInfo> FillExtrusionShaderInfo::textures = {
+    TextureInfo{"u_dem", idFillExtrusionDEMTexture},
+};
+
+// Fill Extrusion Instanced
+using FillExtrusionInstancedShaderInfo = ShaderInfo<BuiltIn::FillExtrusionInstancedShader, gfx::Backend::Type::OpenGL>;
+
+const std::vector<UniformBlockInfo> FillExtrusionInstancedShaderInfo::uniformBlocks = {
+    UniformBlockInfo{"FillExtrusionDrawableUBO", idFillExtrusionDrawableUBO},
+    UniformBlockInfo{"FillExtrusionTilePropsUBO", idFillExtrusionTilePropsUBO},
+    UniformBlockInfo{"FillExtrusionPropsUBO", idFillExtrusionPropsUBO},
+};
+const std::vector<AttributeInfo> FillExtrusionInstancedShaderInfo::attributes = {
+    AttributeInfo{"a_pos", idFillExtrusionPosVertexAttribute},
+    AttributeInfo{"a_outline_pos", idFillExtrusionOutlinePosAttribute, true},
+    AttributeInfo{"a_decimals_ed", idFillExtrusionDecimalsEdAttribute, true},
+    AttributeInfo{"a_centroid", idFillExtrusionCentroidVertexAttribute, true},
+    AttributeInfo{"a_outline_pos_next", idFillExtrusionOutlinePosNextAttribute, true},
+    AttributeInfo{"a_decimals_ed_next", idFillExtrusionDecimalsEdNextAttribute, true},
+    AttributeInfo{"a_base", idFillExtrusionBaseVertexAttribute, true},
+    AttributeInfo{"a_height", idFillExtrusionHeightVertexAttribute, true},
+    AttributeInfo{"a_color", idFillExtrusionColorVertexAttribute, true},
+};
+const std::vector<TextureInfo> FillExtrusionInstancedShaderInfo::textures = {
     TextureInfo{"u_dem", idFillExtrusionDEMTexture},
 };
 
@@ -230,7 +253,6 @@ const std::vector<UniformBlockInfo> FillExtrusionPatternShaderInfo::uniformBlock
 const std::vector<AttributeInfo> FillExtrusionPatternShaderInfo::attributes = {
     AttributeInfo{"a_pos", idFillExtrusionPosVertexAttribute},
     AttributeInfo{"a_decimals_ed", idFillExtrusionDecimalsEdAttribute},
-    AttributeInfo{"a_normal2d", idFillExtrusionNormal2DVertexAttribute},
     AttributeInfo{"a_centroid", idFillExtrusionCentroidVertexAttribute},
     AttributeInfo{"a_base", idFillExtrusionBaseVertexAttribute},
     AttributeInfo{"a_height", idFillExtrusionHeightVertexAttribute},
@@ -238,6 +260,33 @@ const std::vector<AttributeInfo> FillExtrusionPatternShaderInfo::attributes = {
     AttributeInfo{"a_pattern_to", idFillExtrusionPatternToVertexAttribute},
 };
 const std::vector<TextureInfo> FillExtrusionPatternShaderInfo::textures = {
+    TextureInfo{"u_image", idFillExtrusionImageTexture},
+    TextureInfo{"u_dem", idFillExtrusionDEMTexture},
+};
+
+// Fill Extrusion Pattern Instanced
+using FillExtrusionPatternInstancedShaderInfo =
+    ShaderInfo<BuiltIn::FillExtrusionPatternInstancedShader, gfx::Backend::Type::OpenGL>;
+
+const std::vector<UniformBlockInfo> FillExtrusionPatternInstancedShaderInfo::uniformBlocks = {
+    UniformBlockInfo{"GlobalPaintParamsUBO", idGlobalPaintParamsUBO},
+    UniformBlockInfo{"FillExtrusionDrawableUBO", idFillExtrusionDrawableUBO},
+    UniformBlockInfo{"FillExtrusionTilePropsUBO", idFillExtrusionTilePropsUBO},
+    UniformBlockInfo{"FillExtrusionPropsUBO", idFillExtrusionPropsUBO},
+};
+const std::vector<AttributeInfo> FillExtrusionPatternInstancedShaderInfo::attributes = {
+    AttributeInfo{"a_pos", idFillExtrusionPosVertexAttribute},
+    AttributeInfo{"a_outline_pos", idFillExtrusionOutlinePosAttribute, true},
+    AttributeInfo{"a_decimals_ed", idFillExtrusionDecimalsEdAttribute, true},
+    AttributeInfo{"a_centroid", idFillExtrusionCentroidVertexAttribute, true},
+    AttributeInfo{"a_outline_pos_next", idFillExtrusionOutlinePosNextAttribute, true},
+    AttributeInfo{"a_decimals_ed_next", idFillExtrusionDecimalsEdNextAttribute, true},
+    AttributeInfo{"a_base", idFillExtrusionBaseVertexAttribute, true},
+    AttributeInfo{"a_height", idFillExtrusionHeightVertexAttribute, true},
+    AttributeInfo{"a_pattern_from", idFillExtrusionPatternFromVertexAttribute, true},
+    AttributeInfo{"a_pattern_to", idFillExtrusionPatternToVertexAttribute, true},
+};
+const std::vector<TextureInfo> FillExtrusionPatternInstancedShaderInfo::textures = {
     TextureInfo{"u_image", idFillExtrusionImageTexture},
     TextureInfo{"u_dem", idFillExtrusionDEMTexture},
 };
