@@ -13,6 +13,9 @@
 namespace mln {
 namespace mtl {
 
+Texture2DArray::Texture2DArray(Context& context_)
+    : context(context_) {}
+
 Texture2DArray::~Texture2DArray() {
     destroy();
 }

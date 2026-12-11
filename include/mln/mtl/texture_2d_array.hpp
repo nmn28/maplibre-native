@@ -4,6 +4,8 @@
 #include <mln/util/size.hpp>
 
 #include <Foundation/NSSharedPtr.hpp>
+#include <Metal/MTLSampler.hpp>
+#include <Metal/MTLTexture.hpp>
 
 #include <cstdint>
 
@@ -19,8 +21,7 @@ class RenderPass;
 /// per-tile depth draws into one.
 class Texture2DArray {
 public:
-    explicit Texture2DArray(Context& context_)
-        : context(context_) {}
+    explicit Texture2DArray(Context& context_);
     ~Texture2DArray();
 
     Texture2DArray(const Texture2DArray&) = delete;
