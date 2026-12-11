@@ -3,11 +3,12 @@
 #include <mln/mtl/mtl_fwd.hpp>
 #include <mln/util/size.hpp>
 
+#include <type_traits>
+#include <cstdint>
+
 #include <Foundation/NSSharedPtr.hpp>
 #include <Metal/MTLSampler.hpp>
 #include <Metal/MTLTexture.hpp>
-
-#include <cstdint>
 
 namespace mln {
 namespace mtl {
